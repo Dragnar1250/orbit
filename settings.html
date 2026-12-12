@@ -390,11 +390,14 @@ html[data-theme=light] .chip.on{background:var(--card2)}
 /* widget cards: the picture is the card, the words sit on it */
 #preview,.stage{border:0;border-radius:var(--r-lg)}
 .wgrid{grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:16px}
-.wbig{position:relative;background:var(--card);border:0;border-radius:var(--r-xl);box-shadow:none;transition:transform .35s var(--ease),box-shadow .35s var(--ease)}
+/* the picture fills the card; the preview sits centred in the part above the name, the words below it */
+.wbig{position:relative;display:flex;flex-direction:column;background:var(--stage);border:0;border-radius:var(--r-xl);box-shadow:none;overflow:hidden;transition:transform .35s var(--ease),box-shadow .35s var(--ease)}
 .wbig:hover,html[data-theme=light] .wbig:hover{transform:translateY(-4px);box-shadow:0 26px 50px -24px rgba(0,0,0,.7);border:0}
-.wbig .stage{height:220px;border-radius:0;transition:transform .6s var(--ease)}
-.wbig:hover .stage{transform:scale(1.03)}
-.wbig .foot{position:absolute;left:0;right:0;bottom:0;padding:44px 18px 16px;background:linear-gradient(transparent,rgba(8,8,10,.92) 62%);color:#fff}
+.wbig .stage{height:168px;flex:none;border-radius:0;background:transparent;transition:transform .6s var(--ease)}
+.wbig .stage.fsmini{background:transparent}
+.wbig[data-w=fullscreen]{background:#050507}
+.wbig:hover .stage{transform:scale(1.04)}
+.wbig .foot{position:relative;padding:2px 18px 16px;background:none;color:#fff}
 .wbig .foot b{font:650 17px/1.2 var(--display);letter-spacing:-.01em}.wbig .foot small{font-size:12.5px;color:rgba(255,255,255,.7)}
 .wbig .foot .sw span{background:rgba(255,255,255,.22)}
 .wbig .foot .sw input:checked+span{background:var(--hl)}
@@ -974,7 +977,7 @@ function pageWidgets() {
     grid.append(h("div", { class: "wbig", "data-w": id, on: { click: () => go(id) } }, stage, h("div", { class: "foot" }, h("div", { class: "l" }, h("b", {}, title), sub), sw)));
   }
   const fst = h("div", { class: "stage fsmini", style: "position:relative;overflow:hidden" });
-  setTimeout(() => { fst.innerHTML = fsPreview(140); }, 0);
+  setTimeout(() => { fst.innerHTML = fsPreview(168); }, 0);
   const goFs = h("button", { class: "btn primary", "data-act": "fullscreenGo", on: { click: e => { e.stopPropagation(); action("fullscreen", true).then(() => toast("Full screen — Esc to leave")); } } }, "Go");
   grid.append(h("div", { class: "wbig", "data-w": "fullscreen", on: { click: () => go("fullscreen") } }, fst,
     h("div", { class: "foot" }, h("div", { class: "l" }, h("b", {}, "Full screen"), h("small", {}, "Cinema · " + S.lists.stages[C.FsStage] + " · Ctrl+Alt+F")), goFs)));
@@ -1386,7 +1389,7 @@ function weatherHTML(style, big) {
   const w = S.weather || {}, k = big ? 1 : .42, txt = textHex();
   if (!w.ok) {
     const msg = !C.WeatherCity ? T("Pick a city below") : w.err ? esc(T(w.err)) : esc(Tx("Loading weather for {x}…", C.WeatherCity));
-    return `<div style="display:flex;align-items:center;gap:${14 * k}px;opacity:.85">${wxIcon("cloudy", 70 * k)}<div style="font-size:${15 * k * 1.1}px;font-weight:600;color:${txt}">${msg}</div></div>`;
+    return `<div style="display:flex;align-items:center;gap:${14 * k}px;opacity:.85">${wxIcon("cloudy", 70 * k)}<div style="font-size:${15 * k * 1.1}px;font-weight:600;color:${txt};max-width:${big ? 320 : 140}px;line-height:1.3">${msg}</div></div>`;
   }
   const card = C.WeatherCard > 0 && style !== 1 ? `background:linear-gradient(#1a1b24${Math.round(C.WeatherCard * 210).toString(16).padStart(2, "0")},#101118${Math.round(C.WeatherCard * 230).toString(16).padStart(2, "0")});border:1px solid #ffffff${Math.round(C.WeatherCard * 24).toString(16).padStart(2, "0")};border-radius:${20 * k}px;` : "";
   const hl = w.days && w.days[0] ? T("H %s  L %s").replace("%s", tempStr(w.days[0].max)).replace("%s", tempStr(w.days[0].min)) : "";
