@@ -406,7 +406,7 @@ void os_open_settings(const char *url) {
 	settingsWin.tabbingMode = NSWindowTabbingModeDisallowed;
 	[settingsWin setFrameAutosaveName:@"OrbitSettings"];
 	WKWebViewConfiguration *c = [WKWebViewConfiguration new];
-	c.websiteDataStore = [WKWebsiteDataStore nonPersistentDataStore];
+	c.websiteDataStore = [WKWebsiteDataStore defaultDataStore]; // keeps the theme and "welcome seen" (pages are no-store, so nothing stale)
 	WKWebView *wv = [[WKWebView alloc] initWithFrame:settingsWin.contentView.bounds configuration:c];
 	wv.UIDelegate = settingsDelegate;
 	wv.navigationDelegate = settingsDelegate;

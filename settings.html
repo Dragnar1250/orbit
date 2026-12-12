@@ -769,8 +769,8 @@ function updatePreview() {
   }
 }
 let pvFlapAt = Date.now(), pvFlapLine = -1;
-setInterval(() => { if (S && ["Wave", "Decode", "Split-flap"].includes(S.styles[C.LyricsStyle])) { if (pvFlapLine !== pvLine) { pvFlapLine = pvLine; pvFlapAt = Date.now(); } updatePreview(); } }, 70);
-setInterval(() => { if (!S) return; pvWord++; if (pvWord >= SAMPLE[pvLine].split(" ").length + 2) { pvWord = 0; pvLine = pvLine === 1 ? 2 : 1; } updatePreview(); }, 420);
+setInterval(() => { if (S && !document.hidden && ["Wave", "Decode", "Split-flap"].includes(S.styles[C.LyricsStyle])) { if (pvFlapLine !== pvLine) { pvFlapLine = pvLine; pvFlapAt = Date.now(); } updatePreview(); } }, 70);
+setInterval(() => { if (!S || document.hidden || !document.querySelector("#preview .lyr")) return; pvWord++; if (pvWord >= SAMPLE[pvLine].split(" ").length + 2) { pvWord = 0; pvLine = pvLine === 1 ? 2 : 1; } updatePreview(); }, 420);
 
 /* ---------- pages ---------- */
 const SVG = d => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
@@ -1520,15 +1520,17 @@ function glowLoop(ts) {
     cvs.forEach(cv => { const r = cv.getBoundingClientRect(); if (r.bottom < 0 || r.top > innerHeight) return; if (r.width && (cv.width !== Math.round(r.width) || cv.height !== Math.round(r.height))) { cv.width = Math.round(r.width); cv.height = Math.round(r.height); } const gs = cv.dataset.glow;
       drawGlow(cv, gs === "cur" ? C.GlowStyle : +gs); });
   }
-  requestAnimationFrame(glowLoop);
+  // no glow preview on this page: look again twice a second instead of waking every frame
+  if (cvs.length) requestAnimationFrame(glowLoop); else setTimeout(() => requestAnimationFrame(glowLoop), 500);
+}
+// (this used to sit inside glowLoop: a new 1-second timer every frame, thousands after a few minutes)
 setInterval(() => {
-  if (!S) return;
+  if (!S || document.hidden) return;
   document.querySelectorAll("[data-clock]").forEach(e => { // only touch the page when the shown time changed
     const html = clockHTML(e.dataset.clock === "cur" ? C.ClockStyle : +e.dataset.clock, e.dataset.big === "1");
     if (html !== e._html) { e.innerHTML = html; e._html = html; }
   });
 }, 1000);
-}
 requestAnimationFrame(glowLoop);
 addEventListener("resize", () => { if (current === "fullscreen") refreshFs(true); });
 function glowScreen(style, big) {
@@ -1855,6 +1857,7 @@ async function load() {
   }
 }
 setInterval(async () => {
+  if (document.hidden) return; // minimised: nothing to show
   try { const st = await api("/api/state"); if (S && JSON.stringify(st.weather) !== JSON.stringify(S.weather)) { S.weather = st.weather; refreshLive(); } const cn = document.getElementById("conn"); if (cn && cn.classList.contains("bad")) setConn(true); showNow(st.now); S.editMode = st.editMode; const t = document.getElementById("editToggle"); if (t) t.checked = st.editMode; } catch (e) { setConn(false); }
 }, 2000);
 load();
