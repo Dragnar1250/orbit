@@ -49,6 +49,8 @@ type Hooks struct {
 	// UpdateInstall: put the downloaded update in place and restart; UpdateReady: one is ready
 	UpdateInstall func()
 	UpdateReady   func()
+	// OpenSettings: show the settings window (the Mac's own window; tests use it)
+	OpenSettings func()
 }
 
 type WidgetInfo struct {
@@ -484,6 +486,10 @@ func (s *SettingsServer) action(w http.ResponseWriter, r *http.Request) {
 		weather.key = "" // force a fresh download
 		weather.Unlock()
 		kickWeather()
+	case "openSettings":
+		if hooks.OpenSettings != nil {
+			runOnUI(hooks.OpenSettings)
+		}
 	case "fullscreen":
 		runOnUI(func() { hooks.Fullscreen(b) })
 	case "flash":

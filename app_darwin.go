@@ -487,6 +487,7 @@ func goStarted() {
 	hooks.Flash = func(name string) { flash(name); requestRedraw() }
 	hooks.SetOpacity = setOpacity
 	hooks.FormatDate = formatDate
+	hooks.OpenSettings = openSettings
 	hooks.Fullscreen = func(open bool) { setFullscreen(open) }
 	if srv, err := startSettingsServer(""); err == nil {
 		settingsSrv = srv
