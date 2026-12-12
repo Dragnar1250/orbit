@@ -77,3 +77,8 @@ func (w *Widget) raiseTop() {
 
 func (w *Widget) capture(on bool) { call(pSetCapture, w.hwnd) }
 func releaseCapture()             { call(pReleaseCapture) }
+
+func mediaKey(vk uintptr) {
+	call(pKeybdEvent, vk, 0, 0, 0)
+	call(pKeybdEvent, vk, 0, 2, 0)
+}

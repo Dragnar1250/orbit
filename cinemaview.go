@@ -17,7 +17,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
-	"unsafe"
 )
 
 type cinBlock struct {
@@ -1170,33 +1169,6 @@ func (f *FullView) cinemaDots(g uintptr, x, y, pr float64) {
 
 /* ---------- to the screen ---------- */
 
-func (f *FullView) cinemaPresent(full bool, dirty []rectF) {
-	c := &f.cin
-	if c.buf == nil || f.hwnd == 0 {
-		return
-	}
-	call(pGdiFlush)
-	dc := call(pGetDC, f.hwnd)
-	if dc == 0 {
-		return
-	}
-	defer call(pReleaseDC, f.hwnd, dc)
-	const srccopy = 0x00CC0020
-	if full {
-		call(pBitBlt, dc, 0, 0, uintptr(c.buf.w), uintptr(c.buf.h), c.buf.dc, 0, 0, srccopy)
-		return
-	}
-	for _, r := range dirty {
-		x0, y0 := int(math.Max(0, math.Floor(r.X))), int(math.Max(0, math.Floor(r.Y)))
-		x1, y1 := int(math.Min(float64(c.buf.w), math.Ceil(r.right()))), int(math.Min(float64(c.buf.h), math.Ceil(r.bottom())))
-		if x1 > x0 && y1 > y0 {
-			call(pBitBlt, dc, uintptr(x0), uintptr(y0), uintptr(x1-x0), uintptr(y1-y0), c.buf.dc, uintptr(x0), uintptr(y0), srccopy)
-		}
-	}
-}
-
-/* ---------- mouse and keys ---------- */
-
 func (f *FullView) cinemaHit(x, y float64) int {
 	l := f.cin.lay
 	if f.cin.help {
@@ -1246,7 +1218,7 @@ func (f *FullView) cinemaDown(x, y float64) bool {
 		}
 		c.drag = true
 		c.dragFrac = math.Max(0, math.Min(1, (x-c.lay.Prog.X)/c.lay.Prog.W))
-		call(pSetCapture, f.hwnd)
+		fsCapture(f.hwnd, true)
 	case cinHoverNext:
 		f.stepNext(snap)
 	default:
@@ -1262,7 +1234,7 @@ func (f *FullView) cinemaUp() {
 		return
 	}
 	c.drag = false
-	call(pReleaseCapture)
+	fsCapture(f.hwnd, false)
 	snap := media.Snapshot()
 	if snap.Track == nil || snap.Track.Duration <= 0 {
 		return
@@ -1290,7 +1262,7 @@ func (f *FullView) cinemaKey(vk int) {
 		if vk == 0x25 {
 			d = -1
 		}
-		if call(pGetKeyState, 0x11)&0x8000 != 0 {
+		if ctrlDown() {
 			if d < 0 {
 				f.stepPrev(snap)
 			} else {
@@ -1365,18 +1337,6 @@ func (f *FullView) cinemaWheel(up bool) {
 	}
 	mediaKey(vk)
 }
-
-// pix: a canvas' pixels as a Go slice (the DIB memory itself).
-func pix(c *Canvas) []uint32 {
-	if c == nil || c.bits == 0 {
-		return nil
-	}
-	return unsafe.Slice((*uint32)(unsafe.Pointer(c.bits)), c.w*c.h)
-}
-
-var pGetKeyState = user32.NewProc("GetKeyState")
-
-/* ---------- the lyrics stage: any lyric style, big, on the right half ---------- */
 
 // stageConfig: the settings as the stage's lyrics should see them — Cinema's font, size,
 // colours and effect, the chosen style, as wide as the stage.
@@ -1459,7 +1419,7 @@ func (f *FullView) cinemaStage(now time.Time, snap MediaSnap, bass float32, line
 				c.stageOld = make([]uint32, n)
 			}
 			c.stageOld, c.stageOldW, c.stageOldH = c.stageOld[:n], w.canvas.w, w.canvas.h
-			call(pGdiFlush)
+			gdiFlush()
 			{
 				copy(c.stageOld, pix(w.canvas))
 				c.stageOldAt, c.stageOldT = f.stageRectRaw(), 0
@@ -1495,7 +1455,7 @@ func (f *FullView) cinemaStage(now time.Time, snap MediaSnap, bass float32, line
 	w := f.lyr.w
 	if w.canvas != nil && w.frames != c.boxAt {
 		c.boxAt = w.frames
-		call(pGdiFlush)
+		gdiFlush()
 		c.box = contentBox(pix(w.canvas), w.canvas.w, w.canvas.h)
 	}
 	if c.bloomOn > 0 && w.canvas != nil && w.frames != c.bloomAt {
@@ -1520,7 +1480,7 @@ func (f *FullView) cinemaStageDraw() {
 		if x1 <= x0 || y1 <= y0 || alpha == 0 {
 			return
 		}
-		call(pGdiFlush)
+		gdiFlush()
 		overBlit(pix(c.buf), c.buf.w, c.buf.h, px, cw, ch, dx, dy, [4]int{x0, y0, x1, y1}, int(alpha))
 	}
 	if c.stageOld != nil && c.stageOldT < 1 {
@@ -1559,14 +1519,14 @@ func (f *FullView) cinemaStageDraw() {
 			}
 			wc = [4]int{max(wc[0], b[0]), max(wc[1], b[1]), min(wc[2], b[2]), min(wc[3], b[3])}
 		}
-		call(pGdiFlush)
+		gdiFlush()
 		if c.motSx != 1 || c.motSy != 1 {
 			overBlitScaled(pix(c.buf), c.buf.w, c.buf.h, pix(cv), cv.w, cv.h, dx, dy, c.motSx, c.motSy, wc, int(w.alpha))
 		} else if wc[2] > wc[0] && wc[3] > wc[1] {
 			overBlit(pix(c.buf), c.buf.w, c.buf.h, pix(cv), cv.w, cv.h, dx, dy, wc, int(w.alpha))
 		}
 	}
-	call(pGdiFlush)
+	gdiFlush()
 }
 
 // stageRectRaw: where the stage's lyrics canvas sits (centred on the stage), unclipped.
@@ -1637,9 +1597,6 @@ func textColorFor(theme int, custom string) uint32 {
 	}
 	return themes[theme%len(themes)].Text | 0xFF000000
 }
-
-// withCfg on the UI thread while Cinema holds the settings runs at once instead of waiting
-func init() { threadID = func() uint64 { return uint64(call(pGetCurrentThreadId)) } }
 
 /* ---------- the turning record (cover mode "Vinyl") ---------- */
 
@@ -1853,7 +1810,7 @@ func (f *FullView) cinemaVinylDraw() {
 	}
 	x0, y0 := int(r.X), int(r.Y)
 	w, h := int(r.W), int(r.H)
-	call(pGdiFlush)
+	gdiFlush()
 	gFlush(v.w.canvas.g)
 	cv := v.w.canvas
 	feather := int(v.R * 0.12) // its glow fades out before the edge of its picture, never cut

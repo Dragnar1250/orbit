@@ -17,7 +17,7 @@ func sigFromHandle(img uintptr) *coverSig {
 	}
 	defer b.Free()
 	gClear(b.g, 0xFF000000)
-	call(gpSetInterpolationMode, b.g, interpHighQualityBicubic)
+	setInterp(b.g, interpHighQualityBicubic)
 	drawCoverSquare(b.g, img, 0, 0, n)
 	var sig coverSig
 	for y := 0; y < n; y++ {

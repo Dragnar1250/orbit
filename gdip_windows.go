@@ -117,7 +117,6 @@ const (
 	matrixPrepend                 = 0
 )
 
-type RectF struct{ X, Y, W, H float32 }
 
 func fl(v float32) uintptr { return uintptr(math.Float32bits(v)) }
 
@@ -560,7 +559,6 @@ func drawTextRight(g uintptr, f *Font, s string, xRight, y, maxW float32, c uint
 	call(gpDrawString, g, uintptr(unsafe.Pointer(&w[0])), uintptr(len(w)-1), f.font, uintptr(unsafe.Pointer(&r)), listFormatRight, brush(c))
 }
 
-type PointF struct{ X, Y float32 }
 
 // fillPathGradient fills a path with a vertical gradient from top to bottom colour.
 func fillPathGradient(g, path uintptr, top, bottom uint32, y0, y1 float32) {

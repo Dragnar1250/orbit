@@ -22,11 +22,6 @@ type fsNav struct {
 	navUntil time.Time
 }
 
-func mediaKey(vk uintptr) {
-	call(pKeybdEvent, vk, 0, 0, 0)
-	call(pKeybdEvent, vk, 0, 2, 0)
-}
-
 // backCount: how many songs back key is from the playing one (0 = not in the list).
 func (f *FullView) backCount(key string, snap MediaSnap) int {
 	hist, cur := f.pastSongs(snap)
