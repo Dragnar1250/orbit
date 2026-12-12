@@ -647,6 +647,19 @@ func openSettingsAt(page string) {
 		messageBox("The settings window could not start (see orbit.log).", "Orbit")
 		return
 	}
+	// already open: bring that window to the front instead of opening a second one
+	h := call(pFindWindowW, 0, uintptr(unsafe.Pointer(u16(T("Orbit — Settings"))))) // (the window's title is in the chosen language)
+	if h == 0 {
+		h = call(pFindWindowW, 0, uintptr(unsafe.Pointer(u16("Orbit — Settings"))))
+	}
+	if h != 0 {
+		const swRestore = 9
+		call(pShowWindow, h, swRestore)
+		call(pKeybdEvent, 0x12, 0, 0, 0) // (a background app may only take the focus right after a key press)
+		call(pSetForegroundWindow, h)
+		call(pKeybdEvent, 0x12, 0, 2, 0)
+		return
+	}
 	url := settingsSrv.URL()
 	if page != "" {
 		url += "#" + page
