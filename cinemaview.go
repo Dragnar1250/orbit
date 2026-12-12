@@ -1,3 +1,5 @@
+//go:build windows || darwin
+
 package main
 
 // Cinema (1.20): the full-screen "now playing" view, rebuilt for calm and speed.
@@ -110,7 +112,7 @@ func (f *FullView) cinemaAlloc() bool {
 		return false
 	}
 	for _, cv := range []*Canvas{c.comp, c.buf, c.over} {
-		call(gpSetTextRenderingHint, cv.g, 4) // smooth anti-aliasing for big text
+		setTextHint(cv.g, 4) // smooth anti-aliasing for big text
 	}
 	f.W, f.H, f.q = W, H, 1
 	c.on, c.fadeT, c.hover, c.stageOldT, c.stageIdx = true, -1, cinHoverNone, 1, -9
@@ -264,7 +266,7 @@ func (f *FullView) cinemaFrame(now time.Time, snap MediaSnap, dt float64, bands 
 		if changed && c.comp != nil && c.compBg != "" && cfg.FsFPS > 0 {
 			if c.old == nil { // a screen-sized picture kept only around a cross-fade (33 MB at 4K)
 				if c.old = newCanvas(c.comp.w, c.comp.h); c.old != nil {
-					call(gpSetTextRenderingHint, c.old.g, 4)
+					setTextHint(c.old.g, 4)
 				}
 			}
 			if c.old != nil {
@@ -443,7 +445,7 @@ func (f *FullView) cinemaBackground(img uintptr) {
 		c.palSig = c.bgSig
 		gClear(t.g, 0xFF0C0C10)
 		if img != 0 {
-			call(gpSetInterpolationMode, t.g, interpHighQualityBicubic)
+			setInterp(t.g, interpHighQualityBicubic)
 			tw, th := float32(t.w), float32(t.h)
 			s := float32(math.Max(float64(tw), float64(th))) * 1.25 // fill, a little zoomed in
 			drawCoverSquare(t.g, img, (tw-s)/2, (th-s)/2, s)
@@ -469,20 +471,20 @@ func (f *FullView) cinemaBackground(img uintptr) {
 	// Half-pixel offset for everything here: with GDI+'s default, a fill that starts at 0 covers
 	// only half of the first row and column (anti-aliased), so the darkening was half there and a
 	// bright 1 px line showed along the top and left edges of some covers.
-	call(gpSetPixelOffsetMode, c.bg.g, pixelOffsetHalf)
-	call(gpSetPixelOffsetMode, mg, pixelOffsetHalf)
-	defer call(gpSetPixelOffsetMode, c.bg.g, 0)
-	defer call(gpSetPixelOffsetMode, mg, 0)
+	setPixelOffset(c.bg.g, pixelOffsetHalf)
+	setPixelOffset(mg, pixelOffsetHalf)
+	defer setPixelOffset(c.bg.g, 0)
+	defer setPixelOffset(mg, 0)
 	if cfg.FsBg == cbCover && img != 0 { // the cover itself, across the screen, darkened
 		// Drawn straight at the screen's full size (as in 1.22.4), with high-quality bicubic from
 		// the sharp 2000 px cover when there is one: no smaller picture enlarged, no blur.
 		g := c.bg.g
 		gClear(g, 0xFF000000)
-		call(gpSetInterpolationMode, g, interpHighQualityBicubic)
-		call(gpSetPixelOffsetMode, g, pixelOffsetHalf) // half-pixel: no dark seam at the edges
+		setInterp(g, interpHighQualityBicubic)
+		setPixelOffset(g, pixelOffsetHalf) // half-pixel: no dark seam at the edges
 		s := float32(math.Max(float64(W), float64(H)))
 		drawCoverSquare(g, img, (W-s)/2, (H-s)/2, s)
-		call(gpSetInterpolationMode, g, interpBilinear)
+		setInterp(g, interpBilinear)
 		// one cover, the whole screen. Enlarged, it is crisped a little (a smaller cover from the
 		// player stays as sharp as it can be); the sharp 1000–2000 px one hardly needs it
 		if iw, ih := imageSize(img); iw > 0 && ih > 0 {
@@ -495,21 +497,21 @@ func (f *FullView) cinemaBackground(img uintptr) {
 		grain(pix(c.bg), 2)
 		return
 	}
-	call(gpSetCompositingMode, mg, 1)
+	setCopyMode(mg, true)
 	switch cfg.FsBg {
 	case cbGradient: // two of the cover's colours, corner to corner, a soft light between
 		a, b := deep(pal(0), 0.55), deep(pal(1), 0.32)
 		fillRectGrad(mg, 0, 0, mw, mh, 0, 0, mw, mh, a, b)
-		call(gpSetCompositingMode, mg, 0)
+		setCopyMode(mg, false)
 		softGlow(mg, mw*0.72, mh*0.3, mh*0.9, withAlpha(deep(pal(2), 0.8), 0.35))
 	case cbDark: // near black, the album's colour glowing faintly at the edges
 		fillRect(mg, 0xFF07070A, 0, 0, mw, mh)
-		call(gpSetCompositingMode, mg, 0)
+		setCopyMode(mg, false)
 		softGlow(mg, mw*0.82, mh*0.18, mh*0.95, withAlpha(deep(pal(0), 0.9), 0.22))
 		softGlow(mg, mw*0.08, mh*0.95, mh*0.8, withAlpha(deep(pal(1), 0.9), 0.14))
 	case cbFlow: // the cover's colours drifting: soft lights moving on slow paths
 		fillRect(mg, deep(pal(0), 0.16), 0, 0, mw, mh)
-		call(gpSetCompositingMode, mg, 0)
+		setCopyMode(mg, false)
 		tt := c.flowT
 		for i := 0; i < 4; i++ {
 			fi := float64(i)
@@ -518,17 +520,17 @@ func (f *FullView) cinemaBackground(img uintptr) {
 			softGlow(mg, cx, cy, mh*float32(0.75+0.15*math.Sin(tt*0.03+fi)), withAlpha(deep(pal(i), 0.75), 0.8))
 		}
 	default: // Cover colours: the cover blurred into soft light
-		call(gpSetCompositingMode, mg, 1)
-		call(gpSetInterpolationMode, mg, interpHighQualityBicubic)
+		setCopyMode(mg, true)
+		setInterp(mg, interpHighQualityBicubic)
 		ex, ey := mw/float32(t.w), mh/float32(t.h)
 		gImage(mg, t.bmp, -ex, -ey, mw+2*ex, mh+2*ey)
-		call(gpSetCompositingMode, mg, 0)
+		setCopyMode(mg, false)
 		mp := pix(m)
 		for i, p := range mp {
 			mp[i] = deep(p|0xFF000000, 0.62)
 		}
 	}
-	call(gpSetCompositingMode, mg, 0)
+	setCopyMode(mg, false)
 	shade(mg, mw, mh, 1)
 	mp := pix(m)
 	for i, p := range mp { // (opaque everywhere)
@@ -555,7 +557,7 @@ func (f *FullView) cinemaArt(img uintptr) *Bitmap {
 	}
 	g := c.art.g
 	gClear(g, 0)
-	call(gpSetInterpolationMode, g, interpHighQualityBicubic)
+	setInterp(g, interpHighQualityBicubic)
 	a := float32(A)
 	path := roundRectPath(0, 0, a, a, a*0.028)
 	if img != 0 { // smooth round corners, then a touch of sharpening (it was made smaller or larger)
@@ -591,7 +593,7 @@ func (f *FullView) cinemaCompose(snap MediaSnap, img uintptr, toast string, now 
 	// change (Flowing colours moves the background 12 times a second: then it is just laid over)
 	defer func() {
 		copy(pix(c.comp), pix(c.bg))
-		call(gpFlush, c.over.g, 1)
+		gFlush(c.over.g)
 		overBlit(pix(c.comp), c.comp.w, c.comp.h, pix(c.over), c.over.w, c.over.h, 0, 0, [4]int{0, 0, c.comp.w, c.comp.h}, 255)
 	}()
 	if c.overSig == c.compSig && c.compSig != "" {
@@ -857,7 +859,7 @@ func (f *FullView) cinemaControls(snap MediaSnap) {
 	shuf, rep, canShuf, canRep := f.modes(snap)
 	bs := c.lay.Buttons
 	cr := c.lay.Ctrl
-	call(gpSetClipRect, g, fl(float32(cr.X)), fl(float32(cr.Y)), fl(float32(cr.W)), fl(float32(cr.H)), 0)
+	clipRect(g, float32(cr.X), float32(cr.Y), float32(cr.W), float32(cr.H))
 	defer clipReset(g)
 	white := uint32(0xF2FFFFFF)
 	for i, b := range bs {
@@ -882,7 +884,7 @@ func (f *FullView) cinemaControls(snap MediaSnap) {
 			} else {
 				t := s * 0.17
 				tri := polylinePath([]PointF{{cx - t*0.62, cy - t}, {cx + t*1.05, cy}, {cx - t*0.62, cy + t}})
-				call(gpClosePathFigure, tri)
+				closeFigure(tri)
 				fillPathColor(g, tri, ink)
 				strokePath(g, tri, ink, t*0.28) // (rounded corners)
 				freePath(tri)
@@ -902,7 +904,7 @@ func (f *FullView) cinemaControls(snap MediaSnap) {
 			for _, o := range []float32{-t * 0.52, t * 0.52} {
 				x0 := cx + o*d
 				tri := polylinePath([]PointF{{x0 - t*0.5*d, cy - t*0.66}, {x0 + t*0.5*d, cy}, {x0 - t*0.5*d, cy + t*0.66}})
-				call(gpClosePathFigure, tri)
+				closeFigure(tri)
 				fillPathColor(g, tri, white)
 				strokePath(g, tri, white, t*0.22)
 				freePath(tri)
@@ -1074,7 +1076,7 @@ func (f *FullView) blockImage(i int) *cinBlock {
 	}
 	g := bk.img.g
 	gClear(g, 0)
-	call(gpSetTextRenderingHint, g, 4)
+	setTextHint(g, 4)
 	fn := font(cfg.FsFont, c.lyrSize, cfg.FsBold)
 	for k, word := range bk.words {
 		x := float32(pad + bk.b.X[k])
@@ -1372,13 +1374,7 @@ func pix(c *Canvas) []uint32 {
 	return unsafe.Slice((*uint32)(unsafe.Pointer(c.bits)), c.w*c.h)
 }
 
-var gpDrawImageRectRect = gdiplus.NewProc("GdipDrawImageRectRect")
 var pGetKeyState = user32.NewProc("GetKeyState")
-
-// gImagePart draws the part (sx,sy,sw,sh) of img into (x,y,w,h).
-func gImagePart(g, img uintptr, x, y, w, h, sx, sy, sw, sh float32) {
-	call(gpDrawImageRectRect, g, img, fl(x), fl(y), fl(w), fl(h), fl(sx), fl(sy), fl(sw), fl(sh), 2, 0, 0, 0)
-}
 
 /* ---------- the lyrics stage: any lyric style, big, on the right half ---------- */
 
@@ -1700,8 +1696,8 @@ func (f *FullView) cinemaArm(clip rectF) {
 	p := tonearm(cx, cy, R, f.vin.progress, c.armT)
 	pal := armPalettes[(cfg.FsArm-1)%len(armPalettes)]
 	g := c.buf.g
-	call(gpSetClipRect, g, fl(float32(clip.X)), fl(float32(clip.Y)), fl(float32(clip.W)), fl(float32(clip.H)), 0)
-	defer call(gpResetClip, g)
+	clipRect(g, float32(clip.X), float32(clip.Y), float32(clip.W), float32(clip.H))
+	defer clipReset(g)
 	r := float32(R)
 	F := func(x, y float64) (float32, float32) { return float32(x), float32(y) }
 	Px, Py := F(p.Px, p.Py)
@@ -1720,7 +1716,7 @@ func (f *FullView) cinemaArm(clip rectF) {
 	fillCircle(g, 0x70000000, Px+r*0.02, Py+r*0.035, r*0.215)
 	fillCircle(g, pal[6], Px, Py, r*0.2)
 	ring := newPen(pal[5]&0x60FFFFFF, r*0.008)
-	call(gpDrawEllipse, g, ring, fl(Px-r*0.17), fl(Py-r*0.17), fl(r*0.34), fl(r*0.34))
+	drawEllipsePen(g, ring, Px-r*0.17, Py-r*0.17, r*0.34, r*0.34)
 	freePen(ring)
 	// its shadow on the record: further away (and softer) while lifted
 	so := r * (0.025 + 0.06*lift)
@@ -1858,7 +1854,7 @@ func (f *FullView) cinemaVinylDraw() {
 	x0, y0 := int(r.X), int(r.Y)
 	w, h := int(r.W), int(r.H)
 	call(pGdiFlush)
-	call(gpFlush, v.w.canvas.g, 1)
+	gFlush(v.w.canvas.g)
 	cv := v.w.canvas
 	feather := int(v.R * 0.12) // its glow fades out before the edge of its picture, never cut
 	if v.swapT >= 0 {          // changing records: a record passing the edge of its picture fades there

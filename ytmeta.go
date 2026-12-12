@@ -11,8 +11,8 @@ import (
 
 var (
 	reYTJunk = regexp.MustCompile(`(?i)\s*[\(\[【]\s*(official|lyric|lyrics|audio|video|music video|mv|m/v|hd|hq|4k|visualizer|visualiser|clip officiel|live|remaster|remastered|color coded|sözleri|şarkı sözleri|türkçe altyazılı)[^\)\]】]*[\)\]】]`)
-	reYTTail = regexp.MustCompile(`(?i)\s*[|｜/]\s*.*$`)                                // "Song | Album 2024"
-	reYTDash = regexp.MustCompile(`\s+[-–—~]\s+|\s*[–—]\s*`)                             // "Artist - Song"
+	reYTTail = regexp.MustCompile(`(?i)\s*[|｜/]\s*.*$`)                               // "Song | Album 2024"
+	reYTDash = regexp.MustCompile(`\s+[-–—~]\s+|\s*[–—]\s*`)                          // "Artist - Song"
 	reYTChan = regexp.MustCompile(`(?i)\s*(vevo|official|- topic|music|records)\s*$`) // "LiamPayneVEVO", "Adele - Topic"
 	reYTFeat = regexp.MustCompile(`(?i)\s*[\(\[]\s*(feat\.?|ft\.?|with)\s+([^\)\]]+)[\)\]]`)
 )

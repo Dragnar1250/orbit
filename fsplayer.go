@@ -1,3 +1,5 @@
+//go:build windows || darwin
+
 package main
 
 // The full screen's player: previous / next (keeping the song list in order), shuffle and

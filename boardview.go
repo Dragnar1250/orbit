@@ -1,3 +1,5 @@
+//go:build windows || darwin
+
 package main
 
 // 1.19: Split-flap and LED board lyrics — layout into runs and the drawing of their shapes.

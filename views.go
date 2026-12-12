@@ -1,3 +1,5 @@
+//go:build windows || darwin
+
 package main
 
 import (
@@ -262,12 +264,12 @@ func editFrame(g uintptr, w, h float32, name, label string) {
 		label += "  ·  " + T("locked")
 	}
 	bg := roundRectPath(3, 3, w-6, h-6, 10)
-	call(gpFillPath, g, brush(0x1EFFFFFF), bg)
+	fillPathColor(g, bg, 0x1EFFFFFF)
 	freePath(bg)
 	p := newPen(0xDDFFFFFF, 2)
-	call(gpSetPenDashStyle, p, dashStyleDash)
+	penDash(p)
 	path := roundRectPath(3, 3, w-6, h-6, 10)
-	call(gpDrawPath, g, p, path)
+	drawPathPen(g, p, path)
 	freePath(path)
 	freePen(p)
 	hs := float32(handlePx()) * 0.62
@@ -713,7 +715,7 @@ func renderSleeve(img uintptr, R float32) *Bitmap {
 		return nil
 	}
 	g := b.g
-	call(gpSetInterpolationMode, g, interpHighQualityBicubic)
+	setInterp(g, interpHighQualityBicubic)
 	s := float32(S)
 	fillRect(g, 0xFF202024, 0, 0, s, s)
 	if img != 0 {
@@ -894,7 +896,7 @@ func (v *VinylView) beginScratch(pt POINT) {
 	if snap.Track != nil {
 		v.scr.dur = snap.Track.Duration
 	}
-	call(pSetCapture, v.w.hwnd)
+	v.w.capture(true)
 	requestRedraw()
 }
 
@@ -925,7 +927,7 @@ func (v *VinylView) endScratch() {
 	}
 	s := v.scr
 	v.scr.on = false
-	call(pReleaseCapture)
+	releaseCapture()
 	if s.turned < 4 {
 		lastClick.up = true
 		return
@@ -1046,7 +1048,7 @@ func (v *VinylView) buildBase(upNext []HistItem) {
 	}
 	g := v.base.g
 	gClear(g, 0)
-	call(gpSetTextRenderingHint, g, 3) // grid-fitted: crisp small text on the wheel / card
+	setTextHint(g, 3) // grid-fitted: crisp small text on the wheel / card
 	softGlow(g, cx, cy+R*0.04*float32(v.sy), R*1.2, 0xAA000000)
 	if cfg.DiscGlow > 0 {
 		softGlow(g, cx, cy, R*1.16, withAlpha(discGlowColor(), 0.2*cfg.DiscGlow))
@@ -1107,7 +1109,7 @@ func renderRecord(style int, R float32, key string, img uintptr) *Bitmap {
 		return nil
 	}
 	g := b.g
-	call(gpSetInterpolationMode, g, interpHighQualityBicubic)
+	setInterp(g, interpHighQualityBicubic)
 	half := float32(L) / 2
 	k := half / (R * 0.99) // local px per record px
 	acc := accent()
@@ -1186,7 +1188,7 @@ func renderRecord(style int, R float32, key string, img uintptr) *Bitmap {
 	}
 	if img != 0 {
 		disc := newPath() // (a smooth round edge, not a stair-stepped clip)
-		call(gpAddPathEllipse, disc, fl(half-labelR), fl(half-labelR), fl(2*labelR), fl(2*labelR))
+		addEllipse(disc, half-labelR, half-labelR, 2*labelR, 2*labelR)
 		fillPathCover(g, img, half-labelR, half-labelR, 2*labelR, disc)
 		freePath(disc)
 	} else {
@@ -1259,7 +1261,7 @@ func paintWear(g uintptr, half, rr float32, cd bool, key string) {
 		a, d := rnd()*2*math.Pi, rr*(0.5+rnd()*0.45)
 		x, y := half+d*float32(math.Cos(float64(a))), half+d*float32(math.Sin(float64(a)))
 		p := newPen(withAlpha(speck, 0.35), 0.8)
-		call(gpDrawArc, g, p, fl(x-rr*0.04), fl(y-rr*0.03), fl(rr*0.08), fl(rr*0.06), fl(rnd()*360), fl(90+rnd()*120))
+		drawArc(g, p, x-rr*0.04, y-rr*0.03, rr*0.08, rr*0.06, rnd()*360, 90+rnd()*120)
 		freePen(p)
 	}
 	for i := 0; i < 16; i++ { // short scratches across the grooves
@@ -1273,7 +1275,7 @@ func paintWear(g uintptr, half, rr float32, cd bool, key string) {
 	for i := 0; i < 3; i++ { // long, curved ones that follow the grooves a while
 		r := rr * (0.55 + rnd()*0.4)
 		p := newPen(withAlpha(scratch, 0.8), 0.6)
-		call(gpDrawArc, g, p, fl(half-r), fl(half-r), fl(2*r), fl(2*r), fl(rnd()*360), fl(25+rnd()*60))
+		drawArc(g, p, half-r, half-r, 2*r, 2*r, rnd()*360, 25+rnd()*60)
 		freePen(p)
 	}
 }
@@ -1300,9 +1302,9 @@ func renderHolo(R float32) *Bitmap {
 		fillPie(g, 0x38FFFFFF, 0, 0, sz, sz, a-5, 10)
 		fillPie(g, 0x30FFFFFF, 0, 0, sz, sz, a-1.5, 3)
 	}
-	call(gpSetCompositingMode, g, 1) // punch out the label and the rim
+	setCopyMode(g, true) // punch out the label and the rim
 	fillCircle(g, 0, sz/2, sz/2, R*0.575)
-	call(gpSetCompositingMode, g, 0)
+	setCopyMode(g, false)
 	return b
 }
 
@@ -1352,14 +1354,14 @@ func paintPattern(g uintptr, style int, dc uint32, half float32, key string) {
 			cx, cy := half+(rnd()-0.5)*half*1.6, half+(rnd()-0.5)*half*1.6
 			rx, ry := half*(0.3+rnd()*0.9), half*(0.2+rnd()*0.7)
 			p := newPen(c, w)
-			call(gpDrawArc, g, p, fl(cx-rx), fl(cy-ry), fl(2*rx), fl(2*ry), fl(rnd()*360), fl(80+rnd()*200))
+			drawArc(g, p, cx-rx, cy-ry, 2*rx, 2*ry, rnd()*360, 80+rnd()*200)
 			freePen(p)
 		}
 		for i := 0; i < 10; i++ { // thin white veins
 			cx, cy := half+(rnd()-0.5)*half*1.4, half+(rnd()-0.5)*half*1.4
 			rx, ry := half*(0.2+rnd()*0.8), half*(0.2+rnd()*0.8)
 			p := newPen(0x70FFFFFF, 1+rnd()*1.5)
-			call(gpDrawArc, g, p, fl(cx-rx), fl(cy-ry), fl(2*rx), fl(2*ry), fl(rnd()*360), fl(60+rnd()*160))
+			drawArc(g, p, cx-rx, cy-ry, 2*rx, 2*ry, rnd()*360, 60+rnd()*160)
 			freePen(p)
 		}
 	}
@@ -1370,7 +1372,7 @@ func paintPattern(g uintptr, style int, dc uint32, half float32, key string) {
 // ones that played below. Recently played: the playing song first, what played after it.
 func (v *VinylView) drawList(g uintptr, upNext []HistItem) {
 	snap := media.Snapshot()
-	call(gpSetTextRenderingHint, g, 3) // grid-fitted: small text stays crisp
+	setTextHint(g, 3) // grid-fitted: small text stays crisp
 	type item struct {
 		title, artist string
 		img           uintptr
@@ -1609,15 +1611,15 @@ func (v *VinylView) draw() {
 		if !full {
 			x0, y0, x1, y1 = int(dirty.Left), int(dirty.Top), int(dirty.Right), int(dirty.Bottom)
 		}
-		call(gpFlush, g, 1)
+		gFlush(g)
 		dst, W := pix(v.w.canvas), v.w.w
 		for y := y0; y < y1; y++ {
 			copy(dst[y*W+x0:y*W+x1], bp[y*W+x0:y*W+x1])
 		}
 	} else {
-		call(gpSetCompositingMode, g, 1) // copy the cached layer over everything — no separate clear pass
+		setCopyMode(g, true) // copy the cached layer over everything — no separate clear pass
 		gImage(g, v.base.bmp, 0, 0, float32(v.w.w), float32(v.w.h))
-		call(gpSetCompositingMode, g, 0)
+		setCopyMode(g, false)
 	}
 	secProf("v.base")
 	if cfg.AmbVinyl && cfg.AmbBright > 0 {
@@ -1661,7 +1663,7 @@ func (v *VinylView) draw() {
 				if full {
 					clip = [4]int{0, 0, v.w.w, v.w.h}
 				}
-				call(gpFlush, g, 1)
+				gFlush(g)
 				rotateOver(pix(v.w.canvas), v.w.w, v.w.h, src, pose.lbl.w, pose.lbl.h, float64(px), float64(py), float64(L), v.angle, pose.alpha, clip)
 				if cfg.DiscStyle == discCD && v.holo != nil {
 					v.drawHolo(g, px, py, sc, pose.alpha, pose.rest)
@@ -1670,14 +1672,14 @@ func (v *VinylView) draw() {
 			}
 		}
 		if R < 160 { // a small record turns with the better filter (cheap at that size, much sharper)
-			call(gpSetInterpolationMode, g, interpHighQualityBicubic)
+			setInterp(g, interpHighQualityBicubic)
 		}
 		gTranslate(g, px, py)
 		gRotate(g, float32(v.angle))
 		gImageAlpha(g, pose.lbl.bmp, pose.lbl.w, pose.lbl.h, -L/2, -L/2, L, L, pose.alpha)
 		gReset(g)
 		if R < 160 {
-			call(gpSetInterpolationMode, g, interpBilinear)
+			setInterp(g, interpBilinear)
 		}
 		if cfg.DiscStyle == discCD && v.holo != nil {
 			v.drawHolo(g, px, py, sc, pose.alpha, pose.rest)
@@ -1736,12 +1738,12 @@ func (v *VinylView) drawHolo(g uintptr, cx, cy, sc float32, alpha float64, flash
 		al := math.Min(0.55, b*0.75)
 		p := newPen(withAlpha(0xFFFFFFFF, al*0.5), R*0.4)
 		for _, s := range []float32{38, 218} {
-			call(gpDrawArc, g, p, fl(cx-R*0.78), fl(cy-R*0.78), fl(R*1.56), fl(R*1.56), fl(s+a-7), fl(14))
+			drawArc(g, p, cx-R*0.78, cy-R*0.78, R*1.56, R*1.56, s+a-7, 14)
 		}
 		freePen(p)
 		p = newPen(withAlpha(hueColor(math.Mod(v.ambT*0.1, 1)), al*0.6), R*0.4)
 		for _, s := range []float32{38, 218} {
-			call(gpDrawArc, g, p, fl(cx-R*0.78), fl(cy-R*0.78), fl(R*1.56), fl(R*1.56), fl(s+a+8), fl(18))
+			drawArc(g, p, cx-R*0.78, cy-R*0.78, R*1.56, R*1.56, s+a+8, 18)
 		}
 		freePen(p)
 	}
@@ -1812,7 +1814,7 @@ func (v *VinylView) drawAmbient(g uintptr, full bool, dirty RECT) {
 	if full {
 		clip = [4]int{0, 0, v.w.w, v.w.h}
 	}
-	call(gpFlush, g, 1)
+	gFlush(g)
 	dst := pix(v.w.canvas)
 	glowOver(dst, v.w.w, v.w.h, cx+v.sx*r*0.12+dx, cy-r*0.1, r, withAlpha(c1, a), clip, cx, cy, R)
 	glowOver(dst, v.w.w, v.w.h, cx-v.sx*r*0.18-dx, cy+r*0.06, r*0.78, withAlpha(c2, a*0.75), clip, cx, cy, R)
@@ -1966,7 +1968,7 @@ func (v *VinylView) goRings(g uintptr, rs []ring, col uint32, dirty RECT, full b
 	if full {
 		clip = [4]int{0, 0, v.w.w, v.w.h}
 	}
-	call(gpFlush, g, 1)
+	gFlush(g)
 	ringsOver(pix(v.w.canvas), v.w.w, v.w.h, v.cx, v.cy, rs, col&0xFFFFFF, clip)
 }
 
@@ -2079,7 +2081,7 @@ func (h *HaloView) Update(now time.Time, snap MediaSnap, bands [nBands]float32, 
 		h.label = newBitmap(L, L)
 		if h.label != nil {
 			g := h.label.g
-			call(gpSetInterpolationMode, g, interpHighQualityBicubic)
+			setInterp(g, interpHighQualityBicubic)
 			half := float32(L) / 2
 			fillCircle(g, 0xFF1C1C20, half, half, half)
 			clip := clipCircle(g, half, half, half)
@@ -2212,7 +2214,7 @@ func (h *HaloView) draw(S int, bass float32) {
 	}
 	secProf("h.clear")
 	// the soft lights in Go: GDI+'s gradients at this size took most of the frame
-	call(gpFlush, g, 1)
+	gFlush(g)
 	dst, whole := pix(h.w.canvas), [4]int{0, 0, h.w.w, h.w.h}
 	C := float64(c)
 	if cfg.AmbHalo && cfg.AmbBright > 0 {
@@ -2258,7 +2260,7 @@ func (h *HaloView) draw(S int, bass float32) {
 		if style == visHalo {
 			bw := float32(math.Max(1.2, float64(2*math.Pi*float64(rb)/float64(n))*0.34))
 			// the spokes in Go (GDI+ wide anti-aliased lines are slow, and there are hundreds)
-			call(gpFlush, g, 1)
+			gFlush(g)
 			for pass := 0; pass < 2; pass++ {
 				if pass == 0 && cfg.HaloGlow <= 0 {
 					continue
@@ -2305,7 +2307,7 @@ func (h *HaloView) draw(S int, bass float32) {
 			pulse := 1 + float32(cfg.HaloPulse)*bass
 			L := float32(h.label.w) * pulse
 			if src := h.label.pixels(); src != nil && L >= 200 { // a big cover turns in Go (GDI+ is slow at this size)
-				call(gpFlush, g, 1)
+				gFlush(g)
 				rotateOver(pix(h.w.canvas), h.w.w, h.w.h, src, h.label.w, h.label.h, float64(c), float64(c), float64(L), h.spin, 1, [4]int{0, 0, h.w.w, h.w.h})
 			} else {
 				gTranslate(g, c, c)
@@ -4001,9 +4003,9 @@ func drawRun(g uintptr, r run, ox, oy float32, F float64, effect int) {
 			x, y := ox+r.x+r.dx-sp.m, oy+r.y+r.dy-sp.m
 			if !lyrBase.on {
 				x, y = float32(math.Round(float64(x))), float32(math.Round(float64(y)))
-				call(gpSetInterpolationMode, g, 5) // NearestNeighbor: a 1:1 copy
+				setInterp(g, 5) // NearestNeighbor: a 1:1 copy
 				gImage(g, sp.b.bmp, x, y, float32(sp.b.w), float32(sp.b.h))
-				call(gpSetInterpolationMode, g, interpBilinear)
+				setInterp(g, interpBilinear)
 			} else {
 				gImage(g, sp.b.bmp, x, y, float32(sp.b.w), float32(sp.b.h))
 			}
@@ -4161,7 +4163,7 @@ func wordSprite(f *Font, text string, col uint32, effect int) *sprite {
 	gTranslate(b.g, m, m)
 	drawEffect(b.g, tp.path, col, f.size, effect)
 	gReset(b.g)
-	call(gpFlush, b.g, 1)
+	gFlush(b.g)
 	sp.b, sp.m = b, m
 	return sp
 }

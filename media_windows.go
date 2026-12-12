@@ -137,7 +137,7 @@ func (s *SMTC) session() uintptr {
 	if !failed(comCall(s.mgr, 7, uintptr(unsafe.Pointer(&list)))) && list != 0 { // GetSessions
 		var n uint32
 		comCall(list, 7, uintptr(unsafe.Pointer(&n))) // IVectorView.Size
-		var spot, play uintptr // kept references, released unless returned
+		var spot, play uintptr                        // kept references, released unless returned
 		for i := uint32(0); i < n && i < 32; i++ {
 			var sess uintptr
 			if failed(comCall(list, 6, uintptr(i), uintptr(unsafe.Pointer(&sess)))) || sess == 0 { // GetAt
