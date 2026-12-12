@@ -526,6 +526,7 @@ void og_img_free(OImg *o) {
 }
 
 static CGImageRef imageNow(OImg *o) { // +1
+	if (o->img) return CGImageRetain(o->img); // (a canvas frozen once it was finished: see og_img_freeze)
 	if (o->og) return CGBitmapContextCreateImage(o->og->ctx);
 	return CGImageRetain(o->img);
 }
@@ -745,4 +746,12 @@ void og_get_ctm(OG *g, float *m) {
 void og_set_ctm(OG *g, const float *m) {
 	g->T = CGAffineTransformMake(m[0], m[1], m[2], m[3], m[4], m[5]);
 	og_apply(g);
+}
+
+// og_img_freeze: a canvas that will not change again (a word's picture) keeps one image of itself,
+// instead of a fresh copy every time it is drawn.
+void og_img_freeze(OImg *o) {
+	if (!o || !o->og || o->img) return;
+	o->img = CGBitmapContextCreateImage(o->og->ctx);
+	if (o->img) { liveImg++; liveImgBytes += (long)CGImageGetBytesPerRow(o->img) * CGImageGetHeight(o->img); }
 }

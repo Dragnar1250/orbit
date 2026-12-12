@@ -41,3 +41,5 @@ func gImageSrc(g, img uintptr, x, y, w, h, sx, sy, sw, sh float32) {
 }
 
 const desktopSprites = false // (the Mac copies words from pictures on the desktop too)
+
+func freezeBitmap(b *Bitmap) {} // (the Mac keeps one image of a finished picture)

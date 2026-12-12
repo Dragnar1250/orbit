@@ -167,3 +167,10 @@ func (e *textPathEntry) size(f *Font, s string) (float32, float32) {
 // desktopSprites: the desktop lyrics also copy each word from a picture made once (Core Graphics
 // strokes the glow outlines far slower than GDI+; Windows keeps drawing them).
 const desktopSprites = true
+
+// freezeBitmap: b is finished — keep one image of it for drawing (Core Graphics would copy it each time).
+func freezeBitmap(b *Bitmap) {
+	if b != nil && b.bmp != 0 {
+		C.og_img_freeze(oimg(b.bmp))
+	}
+}

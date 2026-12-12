@@ -4164,6 +4164,7 @@ func wordSprite(f *Font, text string, col uint32, effect int) *sprite {
 	drawEffect(b.g, tp.path, col, f.size, effect)
 	gReset(b.g)
 	gFlush(b.g)
+	freezeBitmap(b)
 	sp.b, sp.m = b, m
 	return sp
 }

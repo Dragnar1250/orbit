@@ -422,6 +422,9 @@ select,.sprow input{background:var(--card);border:0;border-radius:12px;color:var
 .toast.err{background:#ff5a6e;color:#fff}
 #offline{left:50%;right:auto;top:76px;transform:translateX(-50%);border:0;border-radius:999px;padding:10px 18px}
 html[data-theme=light] #offline,html[data-theme=light] .conn.bad{background:#fde8ea;color:#7a1626}
+.welcome{display:flex;align-items:center;gap:18px;padding:18px 20px;margin:0 0 18px;border-radius:var(--r-xl);background:color-mix(in srgb,var(--hl) 16%,var(--card))}
+.welcome .l{flex:1;min-width:0}.welcome b{display:block;font:650 16px/1.3 var(--display)}.welcome small{display:block;color:var(--dim);font-size:13px;margin-top:2px}
+a.credit{color:var(--text);font-weight:600;text-decoration:none;text-align:right}a.credit:hover{color:var(--hl);text-decoration:underline;text-underline-offset:3px}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{transition-duration:.01ms!important}}
 </style>
 <script>try{const t=localStorage.getItem("orbitTheme");if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
@@ -975,7 +978,11 @@ function pageWidgets() {
   const goFs = h("button", { class: "btn primary", "data-act": "fullscreenGo", on: { click: e => { e.stopPropagation(); action("fullscreen", true).then(() => toast("Full screen — Esc to leave")); } } }, "Go");
   grid.append(h("div", { class: "wbig", "data-w": "fullscreen", on: { click: () => go("fullscreen") } }, fst,
     h("div", { class: "foot" }, h("div", { class: "l" }, h("b", {}, "Full screen"), h("small", {}, "Cinema · " + S.lists.stages[C.FsStage] + " · Ctrl+Alt+F")), goFs)));
-  return [h("h1", {}, "Widgets"), h("p", { class: "lede" }, "Everything Orbit puts on your desktop. Pick one to customize it — or take the whole screen."), grid];
+  let welcome = null;
+  try { if (!localStorage.getItem("orbitWelcomed")) welcome = h("div", { class: "welcome" },
+    h("div", { class: "l" }, h("b", {}, "Welcome to Orbit"), h("small", {}, "Play something — Spotify, YouTube in your browser, any player — and the widgets come alive. Point at a widget on the desktop to move it; Ctrl+Alt+F takes the whole screen.")),
+    h("button", { class: "btn primary", on: { click: e => { try { localStorage.setItem("orbitWelcomed", "1"); } catch (x) {} e.target.closest(".welcome").remove(); } } }, "Got it")); } catch (e) {}
+  return [h("h1", {}, "Widgets"), h("p", { class: "lede" }, "Everything Orbit puts on your desktop. Pick one to customize it — or take the whole screen."), welcome, grid];
 }
 
 /* ---------- where it lives · size · window — same block on every widget page ---------- */
@@ -1713,7 +1720,13 @@ function pageGeneral() {
     ...sec("Shortcuts"),
     h("div", { class: "summary" }, ...[["Arrange widgets", "Ctrl+Alt+E · double-click a widget"], ["Full screen", "Ctrl+Alt+F · Esc to leave"], ["Resize", "Scroll over a widget · the grip at its bottom-right"], ["Colours", "Double-click a widget"], ["Play / pause", "Click the record"], ["Settings", "Click the tray icon"]].map(([k, v]) => h("div", {}, h("span", {}, k), h("b", {}, v)))),
     ...sec("About"),
-    h("div", { class: "summary" }, h("div", {}, h("span", {}, "Version"), h("b", {}, S.version)), h("div", {}, h("span", {}, "Lyrics"), h("b", {}, "lrclib.net")), h("div", {}, h("span", {}, "Audio capture"), h("b", {}, "WASAPI loopback (system audio)"))),
+    h("p", { class: "lede" }, "Orbit is free: no account, no ads, no tracking. To find lyrics, covers and the weather it sends only the song's name and artist, or your city, to the services below."),
+    h("div", { class: "summary" },
+      h("div", {}, h("span", {}, "Version"), h("b", {}, S.version)),
+      ...[["Lyrics", "LRCLIB — written by its community", "https://lrclib.net"], ["Covers", "Apple iTunes Search", "https://performance-partners.apple.com/search-api"],
+        ["Weather", "Open-Meteo · CC BY 4.0", "https://open-meteo.com"], ["Updates", "Orbit on GitHub", "https://github.com/Dragnar1250/orbit"]]
+        .map(([k, v, u]) => h("div", {}, h("span", {}, k), h("a", { class: "credit", href: u, target: "_blank", rel: "noopener" }, v))),
+      h("div", {}, h("span", {}, "Audio capture"), h("b", {}, "WASAPI loopback (system audio)"))),
     h("div", { style: "height:14px" }),
     h("div", { class: "row btnr" }, label("Quit Orbit", "Removes all widgets until you start it again"), h("button", { class: "btn danger", "data-act": "quit", on: { click: () => { action("quit"); document.body.innerHTML = "<p style='padding:40px'>" + esc(T("Orbit has closed. You can close this window.")) + "</p>"; } } }, "Quit"))];
 }

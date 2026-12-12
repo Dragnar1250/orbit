@@ -75,3 +75,4 @@ void og_path_curve(OPath *p, float c1x, float c1y, float c2x, float c2y, float x
 void og_path_close(OPath *p);
 void og_get_ctm(OG *g, float *m);
 void og_set_ctm(OG *g, const float *m);
+void og_img_freeze(OImg *o);
