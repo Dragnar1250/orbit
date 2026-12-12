@@ -33,6 +33,7 @@ type Widget struct {
 	clickThrough bool
 	dragging     bool // the user is moving it right now — don't move it ourselves
 	offscreen    bool // only a canvas (full screen draws it itself): no window
+	frames       int  // offscreen: bumps every time the canvas was drawn again
 	ox, oy       int  // offscreen: where it would be
 }
 
@@ -86,6 +87,7 @@ func (w *Widget) g() uintptr {
 func (w *Widget) present() {
 	if w.offscreen {
 		w.visible = w.canvas != nil
+		w.frames++
 		return
 	}
 	if w.canvas == nil {
@@ -192,6 +194,22 @@ func (w *Widget) rect() RECT {
 	return r
 }
 
+// outAlpha = fade alpha × the widget's opacity setting.
+func (w *Widget) outAlpha() byte {
+	if p := cfg.Widgets[w.name]; p != nil && p.Opacity > 0 && p.Opacity < 1 && w.name != "banner" {
+		return byte(float64(w.alpha) * p.Opacity)
+	}
+	return w.alpha
+}
+
+func setOpacity(name string, v float64) {
+	withCfg(func() { cfg.widget(name).Opacity = v })
+	saveConfigSoon()
+	if w := widgetByName(name); w != nil && w.visible {
+		w.present()
+	}
+}
+
 // zAfter: desktop widgets sit at the bottom, "Always on top" ones float above everything.
 func (w *Widget) zAfter() uintptr {
 	if w.name == "glow" {
@@ -201,6 +219,12 @@ func (w *Widget) zAfter() uintptr {
 		return HWND_TOPMOST
 	}
 	return HWND_BOTTOM
+}
+
+// locked widgets ignore the mouse completely, even in arrange mode.
+func widgetLocked(name string) bool {
+	p := cfg.Widgets[name]
+	return p != nil && p.Locked
 }
 
 func setWidgetFlag(name, flag string, on bool) {
@@ -276,6 +300,21 @@ func (w *Widget) setClickThrough(on bool) {
 	}
 	call(pSetWindowLongPtrW, w.hwnd, gwlExStyle, ex)
 	w.clickThrough = on
+}
+
+// savePos stores where the user dragged the widget.
+func (w *Widget) savePos() {
+	r := w.rect()
+	withCfg(func() {
+		p := cfg.widget(w.name)
+		p.X, p.Y, p.Set = int(r.Left), int(r.Top), true
+		if w.name == "lyrics" {
+			// lyrics change size every line, so remember their centre; dragging also pins them
+			p.X, p.Y = int(r.Left+r.Right)/2, int(r.Top+r.Bottom)/2
+			cfg.LyricsPlace = 1
+		}
+	})
+	saveConfigSoon()
 }
 
 /* ===================== Window procedure ===================== */
@@ -414,8 +453,8 @@ func removeTray() { call(pShellNotifyIconW, NIM_DELETE, uintptr(unsafe.Pointer(t
 func trayBalloon(title, text string) {
 	d := trayData()
 	d.UFlags |= NIF_INFO
-	t, _ := syscall.UTF16FromString(title)
-	m, _ := syscall.UTF16FromString(text)
+	t, _ := syscall.UTF16FromString(T(title))
+	m, _ := syscall.UTF16FromString(T(text))
 	copy(d.SzInfoTitle[:], t)
 	copy(d.SzInfo[:], m)
 	d.DwInfoFlags = 1
@@ -462,11 +501,19 @@ func menuItem(m uintptr, id int, text string, checked bool) {
 	if checked {
 		f |= MF_CHECKED
 	}
-	call(pAppendMenuW, m, f, uintptr(id), uintptr(unsafe.Pointer(u16(text))))
+	call(pAppendMenuW, m, f, uintptr(id), uintptr(unsafe.Pointer(u16(tMenu(text)))))
+}
+
+// tMenu translates a menu text, keeping a "\tshortcut" part as it is.
+func tMenu(s string) string {
+	if i := strings.IndexByte(s, '\t'); i >= 0 {
+		return T(s[:i]) + s[i:]
+	}
+	return T(s)
 }
 
 func subMenu(m uintptr, text string, sub uintptr) {
-	call(pAppendMenuW, m, MF_POPUP, sub, uintptr(unsafe.Pointer(u16(text))))
+	call(pAppendMenuW, m, MF_POPUP, sub, uintptr(unsafe.Pointer(u16(T(text)))))
 }
 
 func sep(m uintptr) { call(pAppendMenuW, m, MF_SEPARATOR, 0, 0) }
@@ -474,7 +521,7 @@ func sep(m uintptr) { call(pAppendMenuW, m, MF_SEPARATOR, 0, 0) }
 func showMenu() {
 	m := call(pCreatePopupMenu)
 	snap := media.Snapshot()
-	now := "Nothing playing"
+	now := T("Nothing playing")
 	if snap.Track != nil {
 		now = "♪ " + snap.Track.Title + " — " + snap.Track.Artist
 		if len([]rune(now)) > 60 {
@@ -488,7 +535,7 @@ func showMenu() {
 	menuItem(m, idFullscreen, "Full screen\tCtrl+Alt+F", fs != nil)
 	st := call(pCreatePopupMenu)
 	for i, n := range styleNames {
-		menuItem(st, idStyleBase+i, n, cfg.LyricsStyle == i)
+		menuItem(st, idStyleBase+i, tStyle(n), cfg.LyricsStyle == i)
 	}
 	subMenu(m, "Lyrics style", st)
 	menuItem(m, idRandom, "Lyrics in a random spot every line", cfg.LyricsPlace == 0)
@@ -498,7 +545,7 @@ func showMenu() {
 		base := idMoveBase + wi*32
 		if name == "vinyl" {
 			for ci, cn := range cornerNames {
-				menuItem(sub, base+moveCorner+ci, "Tuck into "+strings.ToLower(cn), cfg.VinylCorner == ci && !cfg.widget("vinyl").Set)
+				menuItem(sub, base+moveCorner+ci, upperFirst(strings.ReplaceAll(T("Tuck into {x}"), "{x}", strings.ToLower(T(cn)))), cfg.VinylCorner == ci && !cfg.widget("vinyl").Set)
 			}
 			sep(sub)
 		}
@@ -648,6 +695,8 @@ func openSettingsAt(page string) {
 	}
 }
 
+var editModeFlag atomic.Bool // readable from the settings server goroutine
+
 func setEditMode(on bool) {
 	if on && fs != nil {
 		closeFullscreen()
@@ -685,11 +734,37 @@ func settingsChanged(key string) {
 		kickWeather()
 	case "VinylCorner", "TextSize", "ShowList", "LyricsPlace":
 		layoutDirty = true
+	case "Lang":
+		setLang(cfg.Lang)
+		layoutDirty = true
+		bannerSig = ""
 	}
 	saveConfigSoon()
 	styleDirty = true
 	requestRedraw()
 }
+
+func resetPositions(which string) {
+	withCfg(func() {
+		for _, k := range allWidgets {
+			if which == "all" || which == k {
+				cfg.Widgets[k] = &WidgetPos{Scale: 1}
+			}
+		}
+		if which == "all" || which == "lyrics" {
+			cfg.LyricsPlace = 0
+		}
+	})
+	saveConfigSoon()
+	layoutDirty = true
+	styleDirty = true
+	requestRedraw()
+}
+
+var (
+	fpsNow       int32 // read by frameLoop
+	framePending int32 // 1 while a frame message is waiting in the queue
+)
 
 // applyFPS: frames come from frameLoop (high-resolution sleep), not SetTimer, because
 // Windows rounds SetTimer to ~15.6 ms steps and that can't give a smooth 60 fps.
@@ -699,10 +774,25 @@ const qsInput = 0x0005 // QS_KEY | QS_MOUSEBUTTON (not QS_MOUSEMOVE)
 
 var skippedFrame bool
 
+func applyFPS() { atomic.StoreInt32(&fpsNow, int32(cfg.FPS)) }
+
 func frameLoop() {
 	next := time.Now()
+	gaveUp := false // no refresh signal on this PC (until full screen opens again)
 	for {
+		if vsyncOn.Load() == 1 && !gaveUp {
+			vsyncFrames() // in step with the screen while full screen is open
+			gaveUp = vsyncOn.Load() == 1
+			next = time.Now()
+			continue
+		}
+		if vsyncOn.Load() == 0 {
+			gaveUp = false
+		}
 		fps := atomic.LoadInt32(&fpsNow)
+		if fps > 60 {
+			fps = 60 // "the screen's rate" needs the screen's refresh signal; without it, 60
+		}
 		d := 200 * time.Millisecond // 0 fps: just follow the song (5 checks a second)
 		if fps > 0 {
 			d = time.Second / time.Duration(fps)
@@ -717,6 +807,100 @@ func frameLoop() {
 			call(pPostMessageW, mainHwnd, WM_APP+2, 0, 0)
 		}
 	}
+}
+
+func widgetByName(name string) *Widget {
+	switch {
+	case name == "lyrics" && lyricView != nil:
+		return lyricView.w
+	case name == "vinyl" && vinyl != nil:
+		return vinyl.w
+	case name == "halo" && halo != nil:
+		return halo.w
+	case name == "clock" && clockView != nil:
+		return clockView.w
+	case name == "weather" && weatherView != nil:
+		return weatherView.w
+	case name == "banner":
+		return banner
+	}
+	return nil
+}
+
+// widgetInfo reports where each widget is (centre in % of the work area). Called from the
+// settings server goroutine: only thread-safe Win32 calls and locked config reads here.
+func widgetInfo() map[string]WidgetInfo {
+	wa := workArea()
+	ww, wh := float64(wa.Right-wa.Left), float64(wa.Bottom-wa.Top)
+	out := map[string]WidgetInfo{}
+	for _, name := range allWidgets {
+		info := WidgetInfo{X: 50, Y: 50, Scale: 1}
+		withCfg(func() {
+			if p := cfg.Widgets[name]; p != nil {
+				info.Scale, info.OnTop, info.Locked, info.Opacity = p.Scale, p.OnTop, p.Locked, p.Opacity
+				if info.Opacity == 0 {
+					info.Opacity = 1
+				}
+				if name == "lyrics" && p.Set {
+					info.X, info.Y = (float64(p.X)-float64(wa.Left))/ww*100, (float64(p.Y)-float64(wa.Top))/wh*100
+				}
+			}
+		})
+		if w := widgetByName(name); w != nil {
+			info.Visible = w.visible
+			if r := w.rect(); r.Right > r.Left && (name != "lyrics" || info.X == 50) {
+				info.X = (float64(r.Left+r.Right)/2 - float64(wa.Left)) / ww * 100
+				info.Y = (float64(r.Top+r.Bottom)/2 - float64(wa.Top)) / wh * 100
+			}
+		}
+		out[name] = info
+	}
+	return out
+}
+
+// setWidget moves a widget's centre to x%,y% of the work area and sets its size (UI thread).
+func setWidget(name string, x, y, scale float64) {
+	w := widgetByName(name)
+	if w == nil {
+		return
+	}
+	wa := workArea()
+	cx := float64(wa.Left) + x/100*float64(wa.Right-wa.Left)
+	cy := float64(wa.Top) + y/100*float64(wa.Bottom-wa.Top)
+	r := w.rect()
+	withCfg(func() {
+		p := cfg.widget(name)
+		old := p.Scale
+		if old <= 0 {
+			old = 1
+		}
+		width := float64(r.Right-r.Left) * scale / old
+		height := float64(r.Bottom-r.Top) * scale / old
+		p.Scale = scale
+		if name == "lyrics" {
+			p.X, p.Y = int(cx), int(cy) // lyrics remember their centre
+			cfg.LyricsPlace = 1
+		} else {
+			p.X, p.Y = int(cx-width/2), int(cy-height/2)
+		}
+		p.Set = true
+		logf("widget %s moved to %d,%d (%.0f%%,%.0f%%) size %.0f%%", name, p.X, p.Y, x, y, scale*100)
+	})
+	flash(name)
+	saveConfigSoon()
+	layoutDirty = true
+	styleDirty = true
+	requestRedraw()
+}
+
+// flash outlines a widget for two seconds so you can see what just moved.
+var flashUntil = map[string]time.Time{}
+
+func flash(name string) { flashUntil[name] = time.Now().Add(2 * time.Second) }
+
+// framed: show the dashed outline (edit mode, or just moved)
+func framed(name string) bool {
+	return editMode || time.Now().Before(flashUntil[name]) || (hoverName == name && name != "")
 }
 
 // installedFonts lists every font family on this PC (GDI+), sorted.
@@ -754,7 +938,24 @@ func installedFonts() []string {
 
 /* ===================== Main loop ===================== */
 
+var (
+	needRedraw  = true
+	layoutDirty = true
+	styleDirty  = true
+	lastTrim    time.Time
+)
+
+func requestRedraw() { needRedraw = true }
+
+var vinyl *VinylView
+var lyricView *LyricsView
+var halo *HaloView
+var clockView *ClockView
+var weatherView *WeatherView
+var glowView *GlowView
+
 func tick() {
+	ticks.Add(1)
 	defer func() {
 		if r := recover(); r != nil {
 			logf("PANIC while drawing: %v\n%s", r, debug.Stack())
@@ -765,11 +966,17 @@ func tick() {
 	endPeeks()
 	hoverCheck()
 	now := time.Now()
+	if fs != nil {
+		now = frameNow() // the screen refresh this frame follows
+	}
 	snap := media.Snapshot()
 	bands, bass, active := spectrum.Compute()
+	if demoOn() { // the test mode has no sound: a made-up beat instead
+		bands, bass, active = demoBands(now)
+	}
 	ui := uiScale()
 	if fs != nil { // full screen covers the desktop: only it is drawn
-		atomic.StoreInt32(&bandsWanted, 1)
+		atomic.StoreInt32(&bandsWanted, b2i(cfg.Motion != moStill || cfg.FsCover == 2)) // the stage's lyrics / the record move with the beat
 		fs.Update(now, snap, bands, bass)
 		needRedraw, layoutDirty, styleDirty = false, false, false
 		saveConfigIfDue(false)
@@ -817,6 +1024,87 @@ func tick() {
 		runtime.GC()
 		trimWorkingSet()
 	}
+}
+
+func b2i(b bool) int32 {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+// wantBands: does anything on the desktop move with the music's levels?
+func wantBands() bool {
+	if cfg.FPS <= 0 {
+		return false
+	}
+	switch {
+	case cfg.ShowHalo, cfg.ShowGlow && cfg.GlowMode == 0, cfg.ShowClock && cfg.ClockPulse:
+		return true
+	case cfg.ShowVinyl && (cfg.GrooveLight || cfg.DiscGlow > 0 || (cfg.AmbVinyl && cfg.AmbBright > 0)):
+		return true
+	case cfg.ShowLyrics && (cfg.Motion == moPulse || cfg.Motion == moStretch || cfg.Motion == moGlow):
+		return true
+	}
+	return false
+}
+
+var (
+	gameCheckAt time.Time
+	gameOn      bool
+)
+
+// desktopFPS: the chosen frame rate while something moves; when nothing does (paused, nothing
+// playing, a game covering the only screen) far fewer frames — same look, a fraction of the CPU.
+func desktopFPS(snap MediaSnap, now time.Time) int32 {
+	fps := cfg.FPS
+	if fps <= 0 {
+		return 0
+	}
+	if now.Sub(gameCheckAt) > time.Second {
+		gameCheckAt = now
+		gameOn = false
+		if mons, _ := monitors(); len(mons) == 1 && fullscreenOn(mons[0]) && !(cfg.ShowGlow && cfg.GlowFullscreen) {
+			gameOn = true
+			for _, p := range cfg.Widgets {
+				if p != nil && p.OnTop {
+					gameOn = false // a widget floats over the game: keep it smooth
+				}
+			}
+		}
+	}
+	busy := editMode || drag != nil || hoverName != ""
+	for _, t := range flashUntil {
+		if now.Before(t) {
+			busy = true
+		}
+	}
+	if busy {
+		return int32(fps)
+	}
+	if gameOn {
+		return 2 // everything is behind the game: just keep the song position and lyrics in step
+	}
+	if snap.Playing && snap.Track != nil {
+		return int32(fps)
+	}
+	idle := 10
+	if snap.Track == nil {
+		idle = 5
+	}
+	if (cfg.ShowGlow && cfg.GlowMode == 1) || (cfg.ShowWeather && cfg.WeatherAnimate) {
+		idle = 20 // these move without music
+	}
+	return int32(min(fps, idle))
+}
+
+// uiScale: 1.0 on a 1080p screen, bigger on 1440p / 4K.
+func uiScale() float64 {
+	wa := workArea()
+	h := float64(wa.Bottom - wa.Top)
+	w := float64(wa.Right - wa.Left)
+	s := math.Min(w/1920, h/1040)
+	return math.Max(0.6, math.Min(3, s))
 }
 
 /* ===================== Start-up probe ===================== */
@@ -938,6 +1226,7 @@ func main() {
 		call(pSetProcessDPIAware)
 	}
 	loadConfig()
+	setLang(cfg.Lang)
 	media.SetOffset(cfg.OffsetSec)
 	if !gdipInit() {
 		messageBox("Could not start GDI+ (Windows graphics).", "Orbit")
@@ -946,7 +1235,9 @@ func main() {
 	formats()
 
 	smtcOK, thumbOK, audioOK := runProbe()
-	go mediaLoop(smtcOK, thumbOK)
+	if !startDemo() {
+		go mediaLoop(smtcOK, thumbOK)
+	}
 	if audioOK {
 		go audioLoop()
 	} else {
@@ -1029,7 +1320,9 @@ func main() {
 	if _, err := os.Stat(filepath.Join(appDir(), "config.json")); err != nil {
 		trayBalloon("Orbit is running", "Click the Orbit icon here for settings. Right-click for the quick menu.")
 		saveConfigSoon()
-		openSettings()
+		if !demoOn() {
+			openSettings()
+		}
 	}
 	applyFPS()
 	installMouseHook()
@@ -1050,11 +1343,4 @@ func main() {
 	}
 	saveConfigIfDue(true)
 	logf("exit")
-}
-
-// capture / releaseCapture / raiseTop: the window-system side of arranging (Windows).
-func (w *Widget) capture(on bool) { call(pSetCapture, w.hwnd) }
-func releaseCapture()             { call(pReleaseCapture) }
-func (w *Widget) raiseTop() {
-	call(pSetWindowPos, w.hwnd, ^uintptr(0), 0, 0, 0, 0, SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE) // HWND_TOPMOST
 }

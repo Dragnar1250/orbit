@@ -65,6 +65,7 @@ var (
 
 	pGetModuleHandleW           = kernel32.NewProc("GetModuleHandleW")
 	pCreateMutexW               = kernel32.NewProc("CreateMutexW")
+	pGetCurrentThreadId         = kernel32.NewProc("GetCurrentThreadId")
 	pGetLastError               = kernel32.NewProc("GetLastError")
 	pOpenProcess                = kernel32.NewProc("OpenProcess")
 	pCloseHandle                = kernel32.NewProc("CloseHandle")
@@ -175,6 +176,10 @@ const (
 	PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 	ERROR_ALREADY_EXISTS              = 183
 )
+
+type POINT struct{ X, Y int32 }
+type SIZE struct{ CX, CY int32 }
+type RECT struct{ Left, Top, Right, Bottom int32 }
 
 type MSG struct {
 	Hwnd    uintptr
@@ -308,7 +313,7 @@ func utf16PtrToString(p uintptr, n int) string {
 }
 
 func messageBox(text, title string) {
-	call(pMessageBoxW, 0, uintptr(unsafe.Pointer(u16(text))), uintptr(unsafe.Pointer(u16(title))), 0x40)
+	call(pMessageBoxW, 0, uintptr(unsafe.Pointer(u16(T(text)))), uintptr(unsafe.Pointer(u16(title))), 0x40)
 }
 
 /* ---------- Registry: start with Windows ---------- */
@@ -376,3 +381,16 @@ func trimWorkingSet() {
 }
 
 var gwlExStyle = func() uintptr { v := int32(GWL_EXSTYLE); return uintptr(v) }()
+
+func init() {
+	systemLang = func() string {
+		id, _, _ := kernel32.NewProc("GetUserDefaultUILanguage").Call()
+		switch id & 0x3ff {
+		case 0x1f:
+			return "tr"
+		case 0x19:
+			return "ru"
+		}
+		return "en"
+	}
+}
