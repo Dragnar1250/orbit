@@ -118,24 +118,59 @@ func (s *SMTC) appID(sess uintptr) string {
 	return takeHString(h)
 }
 
-// session prefers Spotify, otherwise whatever Windows considers "current".
+// sessionPlaying: is this media session playing right now?
+func sessionPlaying(sess uintptr) bool {
+	var pb uintptr
+	if failed(comCall(sess, 9, uintptr(unsafe.Pointer(&pb)))) || pb == 0 { // GetPlaybackInfo
+		return false
+	}
+	var st int64
+	comCall(pb, 7, uintptr(unsafe.Pointer(&st))) // PlaybackStatus
+	comRelease(pb)
+	return st&0xFFFFFFFF == statusPlaying
+}
+
+// session: whatever is playing (Spotify first, then e.g. YouTube in a browser); when nothing
+// plays, Spotify, otherwise whatever Windows considers "current".
 func (s *SMTC) session() uintptr {
 	var list uintptr
 	if !failed(comCall(s.mgr, 7, uintptr(unsafe.Pointer(&list)))) && list != 0 { // GetSessions
 		var n uint32
 		comCall(list, 7, uintptr(unsafe.Pointer(&n))) // IVectorView.Size
+		var spot, play uintptr // kept references, released unless returned
 		for i := uint32(0); i < n && i < 32; i++ {
 			var sess uintptr
 			if failed(comCall(list, 6, uintptr(i), uintptr(unsafe.Pointer(&sess)))) || sess == 0 { // GetAt
 				continue
 			}
-			if strings.Contains(strings.ToLower(s.appID(sess)), "spotify") {
+			isSpot, on := strings.Contains(strings.ToLower(s.appID(sess)), "spotify"), sessionPlaying(sess)
+			switch {
+			case isSpot && on:
 				comRelease(list)
+				for _, x := range []uintptr{spot, play} {
+					if x != 0 {
+						comRelease(x)
+					}
+				}
 				return sess
+			case on && play == 0:
+				play = sess
+			case isSpot && spot == 0:
+				spot = sess
+			default:
+				comRelease(sess)
 			}
-			comRelease(sess)
 		}
 		comRelease(list)
+		if play != 0 {
+			if spot != 0 {
+				comRelease(spot)
+			}
+			return play
+		}
+		if spot != 0 {
+			return spot
+		}
 	}
 	var cur uintptr
 	comCall(s.mgr, 6, uintptr(unsafe.Pointer(&cur))) // GetCurrentSession
@@ -182,8 +217,13 @@ func (s *SMTC) poll() bool {
 	if strings.TrimSpace(title) == "" {
 		return false
 	}
+	app := s.appID(sess)
+	web := isBrowser(app)
+	if web { // YouTube: "Artist - Song (Official Video)" by "ArtistVEVO" → the song and the artist
+		title, artist = ytTrack(title, artist)
+	}
 
-	isNew := media.SetTrack(title, artist, album, s.appID(sess)) // the app id lets the skin search in the right place
+	isNew := media.SetTrack(title, artist, album, app) // the app id lets the skin search in the right place
 	key := keyOf(title, artist)
 	if isNew || key != s.lastKey {
 		s.lastKey, s.coverTry = key, 0
@@ -235,7 +275,18 @@ func (s *SMTC) poll() bool {
 		snap := media.Snapshot()
 		if snap.Track != nil && snap.Track.Key == key && snap.Track.Cover == nil {
 			s.coverTry++
-			if img := s.readThumbnail(props); len(img) > 0 {
+			if web { // a video still is wide and busy: the album cover first, the still if there is none
+				img, t, a := s.readThumbnail(props), title, artist
+				s.coverTry = 4
+				go func() {
+					if b := fetchCoverOnline(t, a); len(b) > 0 {
+						img = b
+					}
+					if len(img) > 0 {
+						media.SetCover(keyOf(t, a), img)
+					}
+				}()
+			} else if img := s.readThumbnail(props); len(img) > 0 {
 				media.SetCover(key, img)
 			} else if s.coverTry == 4 {
 				t, a := title, artist
