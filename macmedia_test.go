@@ -35,19 +35,19 @@ func TestParseMacNowPlaying(t *testing.T) {
 func TestPickMacPlayer(t *testing.T) {
 	sp := macNowPlaying{App: "spotify", State: "paused"}
 	mu := macNowPlaying{App: "music", State: "playing"}
-	if n, _ := pickMacPlayer(sp, mu, true, true); n.App != "music" {
+	if n, _ := pickMacPlayer(sp, mu, macNowPlaying{}, true, true, false); n.App != "music" {
 		t.Fatal("the playing one wins")
 	}
 	sp.State = "playing"
-	if n, _ := pickMacPlayer(sp, mu, true, true); n.App != "spotify" {
+	if n, _ := pickMacPlayer(sp, mu, macNowPlaying{}, true, true, false); n.App != "spotify" {
 		t.Fatal("both playing: Spotify")
 	}
 	mu.State = "paused"
 	sp.State = "paused"
-	if n, _ := pickMacPlayer(sp, mu, true, true); n.App != "spotify" {
+	if n, _ := pickMacPlayer(sp, mu, macNowPlaying{}, true, true, false); n.App != "spotify" {
 		t.Fatal("both paused: Spotify")
 	}
-	if _, ok := pickMacPlayer(sp, mu, false, false); ok {
+	if _, ok := pickMacPlayer(sp, mu, macNowPlaying{}, false, false, false); ok {
 		t.Fatal("none")
 	}
 }
@@ -115,5 +115,22 @@ func TestParseMacModes(t *testing.T) {
 	n, _ = parseMacNowPlaying("music\tplaying\tSwim\tA\tB\t1\t200\t")
 	if n.Shuffle != -1 || n.Repeat != -1 {
 		t.Fatalf("unknown %+v", n)
+	}
+}
+
+func TestMacYouTube(t *testing.T) {
+	out := "spotify\tpaused\tThink\tKaleida\tA\t10\t200000\n" +
+		"youtube\tplaying\tAdele - Hello (Official Music Video)\tAdeleVEVO\t\t12.5\t367\t\t\t"
+	n, ok := parseMacPlayers(out)
+	if !ok || n.App != "youtube" || n.Title != "Hello" || n.Artist != "Adele" || n.Pos != 12.5 || n.Est {
+		t.Fatalf("playing YouTube should win over paused Spotify: %+v", n)
+	}
+	n, ok = parseMacPlayers("youtube\tplaying\tKaleida - Think (Lyrics) - YouTube\t\t\t?\t\t\t\t")
+	if !ok || n.Title != "Think" || n.Artist != "Kaleida" || !n.Est {
+		t.Fatalf("title only: %+v", n)
+	}
+	n, _ = parseMacPlayers("spotify\tplaying\tThink\tKaleida\tA\t10\t200000\nyoutube\tplaying\tX - Y\t\t\t1\t2\t\t\t")
+	if n.App != "spotify" {
+		t.Fatalf("playing Spotify first: %+v", n)
 	}
 }

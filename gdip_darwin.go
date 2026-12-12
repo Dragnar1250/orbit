@@ -176,8 +176,9 @@ func gImage(g, img uintptr, x, y, w, h float32) {
 	C.og_draw_image(og(g), oimg(img), C.float(x), C.float(y), C.float(w), C.float(h), 0, 0, 0, 0, 0)
 }
 
-func gImageAlpha(g, img uintptr, x, y, w, h, alpha float32) {
-	if img == 0 {
+func gImageAlpha(g, img uintptr, iw, ih int, x, y, w, h float32, a float64) {
+	alpha := float32(a)
+	if img == 0 || alpha <= 0.004 {
 		return
 	}
 	C.og_draw_image_alpha(og(g), oimg(img), C.float(x), C.float(y), C.float(w), C.float(h), C.float(alpha))
@@ -398,15 +399,19 @@ func drawGlowPath(g, path uintptr, fill uint32, glow uint32, glowAmt float32, sh
 /* ---------- fonts and text ---------- */
 
 type Font struct {
-	f    *C.OFont
-	size float32
-	key  string // name|size|bold — for the measure cache
+	f      *C.OFont
+	size   float32
+	key    string  // name|size|bold — for the measure cache
+	family uintptr // (with size and style: the caches' key, as on Windows)
+	style  int
 }
 
 func newFont(name string, size float32, bold bool) *Font {
 	cs := C.CString(name)
 	defer C.free(unsafe.Pointer(cs))
-	return &Font{f: C.og_font(cs, C.float(size), C.int(b2i(bold))), size: size, key: fmt.Sprintf("%s|%g|%v", name, size, bold)}
+	f := &Font{f: C.og_font(cs, C.float(size), C.int(b2i(bold))), size: size, key: fmt.Sprintf("%s|%g|%v", name, size, bold), style: int(b2i(bold))}
+	f.family = uintptr(unsafe.Pointer(f.f))
+	return f
 }
 
 // measured: widths already worked out (the lyrics measure every word every frame; Core Text

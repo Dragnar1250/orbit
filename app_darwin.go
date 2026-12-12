@@ -65,6 +65,7 @@ type Widget struct {
 	topVer    int
 	motion    [5]float64
 	spinShown bool
+	frames    int // bumps every time the canvas was drawn again (Cinema's stage)
 }
 
 // canvasOwner: which widget a canvas belongs to (softBegin gets only the canvas)
@@ -96,10 +97,8 @@ func (w *Widget) resize(width, height int) {
 	switch {
 	case w.softOnly: // nothing is drawn on the main canvas: keep it tiny
 		w.canvas = newCanvas(1, 1)
-	case w.offscreen:
+	default: // a plain bitmap: 1.19+ draws much of each frame in Go, straight into its pixels
 		w.canvas = newCanvas(width, height)
-	default:
-		w.canvas = newSurfaceCanvas(width, height)
 	}
 	w.w, w.h = width, height
 	if w.canvas != nil {
@@ -238,6 +237,7 @@ func (w *Widget) level() int {
 }
 
 func (w *Widget) present() {
+	w.frames++
 	if w.offscreen {
 		w.visible = w.canvas != nil
 		return
@@ -442,14 +442,6 @@ var lastClick struct {
 
 func localDate(t time.Time, picture string) string { return "" }
 
-func formatDate(t time.Time, long bool) string {
-	var buf [128]C.char
-	if n := C.os_format_date(C.longlong(t.Unix()), C.int(b2i(long)), &buf[0], 128); n > 0 {
-		return C.GoString(&buf[0])
-	}
-	return englishDate(t, long)
-}
-
 func trayBalloon(title, text string) { logf("%s: %s", title, text) }
 
 /* ---------- start ---------- */
@@ -495,7 +487,6 @@ func goStarted() {
 	hooks.Flash = func(name string) { flash(name); requestRedraw() }
 	hooks.SetOpacity = setOpacity
 	hooks.FormatDate = formatDate
-	hooks.OpenSettings = openSettings
 	hooks.Fullscreen = func(open bool) { setFullscreen(open) }
 	if srv, err := startSettingsServer(""); err == nil {
 		settingsSrv = srv
@@ -567,22 +558,41 @@ func goTick() {
 	macLastPt = pt
 	hoverCheck()
 	bands, bass, active := spectrum.Compute()
-	if fs != nil { // full screen covers the screen: only it is drawn
-		atomic.StoreInt32(&bandsWanted, 1)
+	ui := uiScale()
+	if fs != nil { // full screen covers the screen: only it is drawn (and the screen glow, if wanted over it)
+		over := cfg.FsGlow && glowView != nil
+		atomic.StoreInt32(&bandsWanted, b2i(cfg.Motion != moStill || cfg.FsCover == 2 || (over && cfg.GlowMode == 0)))
 		perf.tick(now)
 		t := time.Now()
 		fs.Update(now, snap, bands, bass)
 		perf.add(6, t)
+		if over {
+			fresh := !glowOverCinema
+			glowOverCinema = true
+			glowView.Update(now, snap, bands, bass, ui)
+			if fresh || now.Sub(glowRaisedAt) > time.Second {
+				glowView.raise()
+				glowRaisedAt = now
+			}
+		} else if glowOverCinema {
+			glowOverCinema = false
+			glowView.hideAll()
+		}
 		perf.report(now, true)
 		needRedraw, layoutDirty, styleDirty = false, false, false
 		saveConfigIfDue(false)
 		C.os_set_rate(C.double(max(5, atomic.LoadInt32(&fpsNow))))
 		return
 	}
+	if glowOverCinema { // full screen has closed: the glow goes back to its desktop rules
+		glowOverCinema = false
+		styleDirty = true
+	}
 	if snap.Playing {
 		prefetchHiRes(snap.Track)
 	}
-	ui := uiScale()
+	tickT0 := time.Now()
+	defer func() { deskBudget(time.Since(tickT0)) }()
 	perf.tick(now)
 	t := time.Now()
 	vinyl.Update(now, snap, bands, bass, ui)
@@ -1097,7 +1107,7 @@ func (p *perfStats) report(now time.Time, playing bool) {
 		var ms runtime.MemStats
 		runtime.ReadMemStats(&ms)
 		mb := func(b C.long) float64 { return float64(b) / (1 << 20) }
-		out += fmt.Sprintf(" a frame · memory: Go %.0f MB, %d canvases %.0f MB, surfaces %.0f+%.0f MB, %d pictures %.0f MB, %d words %.0f MB", float64(ms.HeapInuse)/(1<<20), lv[0], mb(lv[1]), mb(lv[2]), mb(C.os_present_bytes()), lv[3], mb(lv[4]), len(sprites), float64(spriteBytes)/(1<<20))
+		out += fmt.Sprintf(" a frame · memory: Go %.0f MB, %d canvases %.0f MB, surfaces %.0f+%.0f MB, %d pictures %.0f MB", float64(ms.HeapInuse)/(1<<20), lv[0], mb(lv[1]), mb(lv[2]), mb(C.os_present_bytes()), lv[3], mb(lv[4]))
 		logf("%s", out)
 	} else {
 		var secs C.double
@@ -1147,3 +1157,28 @@ func profileOnSignal() {
 		logf("cpu profile %d written", n)
 	}
 }
+
+// clearCanvas empties the widget's picture (a plain memory clear where the pixels are Go's).
+func (w *Widget) clearCanvas() {
+	c := w.canvas
+	if c == nil {
+		return
+	}
+	if px := pix(c); px != nil {
+		clear(px)
+		return
+	}
+	gClear(c.g, 0)
+}
+
+// The Windows test mode (demo_windows.go) and its timings: not on the Mac.
+func demoOn() bool                       { return false }
+func secProf(name string)                {}
+func deskProf(name string, t0 time.Time) {}
+func endPeeks()                          {}
+func frameNow() time.Time                { return time.Now() }
+
+var (
+	refreshNs atomic.Int64 // the screen's refresh period (for Cinema's log)
+	vsyncMode atomic.Int32 // 1: frames follow the screen (the display link)
+)

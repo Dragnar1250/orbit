@@ -177,7 +177,6 @@ const (
 	ERROR_ALREADY_EXISTS              = 183
 )
 
-
 type MSG struct {
 	Hwnd    uintptr
 	Message uint32

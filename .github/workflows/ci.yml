@@ -2,7 +2,7 @@ name: Build and test
 
 on:
   push:
-    branches: [main]
+    branches: [main, v1.25-mac]
   pull_request:
   workflow_dispatch:
 
@@ -87,6 +87,15 @@ jobs:
           codesign --verify --deep --strict /tmp/orbitdmg/Orbit.app
           ls -la /tmp/orbitdmg
           hdiutil detach /tmp/orbitdmg
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mac-build
+          path: |
+            dist/Orbit-mac.dmg
+            shots/*.png
+            ~/Library/Application Support/OrbitLyrics/*.log
+          if-no-files-found: ignore
       - name: Keep the tested Orbit-mac.zip on the draft release "mac-preview" (not public)
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         env:

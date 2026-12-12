@@ -10,3 +10,4 @@ void fs_video_close(void);
 int fs_video_open_now(void);
 int os_popup(const char **items, int n, int checked);
 int os_open_url(const char *u);
+int fs_ctrl_down(void);

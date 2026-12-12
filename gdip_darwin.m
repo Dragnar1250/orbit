@@ -727,3 +727,22 @@ void *og_cgimage_crop(OG *g, int *r) {
 	r[0] = x0; r[1] = y0; r[2] = w; r[3] = h;
 	return (void *)img;
 }
+
+/* ---------- 1.25: paths point by point, the drawing transform read and set ---------- */
+
+void og_path_move(OPath *p, float x, float y) { CGPathMoveToPoint(p->p, NULL, x, y); }
+void og_path_line(OPath *p, float x, float y) {
+	if (CGPathIsEmpty(p->p)) CGPathMoveToPoint(p->p, NULL, x, y);
+	else CGPathAddLineToPoint(p->p, NULL, x, y);
+}
+void og_path_curve(OPath *p, float c1x, float c1y, float c2x, float c2y, float x, float y) {
+	CGPathAddCurveToPoint(p->p, NULL, c1x, c1y, c2x, c2y, x, y);
+}
+void og_path_close(OPath *p) { if (!CGPathIsEmpty(p->p)) CGPathCloseSubpath(p->p); }
+void og_get_ctm(OG *g, float *m) {
+	m[0] = g->T.a; m[1] = g->T.b; m[2] = g->T.c; m[3] = g->T.d; m[4] = g->T.tx; m[5] = g->T.ty;
+}
+void og_set_ctm(OG *g, const float *m) {
+	g->T = CGAffineTransformMake(m[0], m[1], m[2], m[3], m[4], m[5]);
+	og_apply(g);
+}

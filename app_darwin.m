@@ -719,3 +719,14 @@ void ow_sprites(void *wp, int n, const OSprite *sp) {
 }
 
 long os_present_bytes(void) { return livePresentBytes; }
+
+// os_media_key: press a keyboard media key (16 play/pause, 17 next, 18 previous) — what a
+// browser playing YouTube listens to.
+void os_media_key(int key) {
+	for (int down = 1; down >= 0; down--) {
+		NSEvent *e = [NSEvent otherEventWithType:NSEventTypeSystemDefined location:NSZeroPoint
+			modifierFlags:(down ? 0xa00 : 0xb00) timestamp:0 windowNumber:0 context:nil subtype:8
+			data1:((key << 16) | ((down ? 0xa : 0xb) << 8)) data2:-1];
+		CGEventPost(kCGHIDEventTap, e.CGEvent);
+	}
+}

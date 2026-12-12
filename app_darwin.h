@@ -42,3 +42,4 @@ void ow_sprites(void *w, int n, const OSprite *sp);
 void os_cgimage_release(void *img);
 double os_tick_hz(void);
 long os_present_bytes(void);
+void os_media_key(int key);

@@ -2,6 +2,11 @@
 
 package main
 
+/*
+void os_media_key(int key);
+*/
+import "C"
+
 import (
 	"context"
 	"io"
@@ -33,6 +38,11 @@ func jxa(script string) (string, error) {
 
 // macMediaLoop asks the players when they announce a change, otherwise only now and then to keep
 // the position exact: every 4 s while playing, 8 s when paused or nothing plays.
+var (
+	estKey string
+	estAt  time.Time
+)
+
 func macMediaLoop() {
 	var lastKey string
 	warned := false
@@ -51,6 +61,12 @@ func macMediaLoop() {
 			macApp = n.App
 			media.SetTrack(n.Title, n.Artist, n.Album, n.App)
 			key := keyOf(n.Title, n.Artist)
+			if n.Est { // YouTube without the page's JavaScript: from when the song first showed up
+				if key != estKey {
+					estKey, estAt = key, time.Now()
+				}
+				n.Pos = time.Since(estAt).Seconds()
+			}
 			if n.Dur > 0 {
 				media.SetDuration(key, n.Dur)
 			}
@@ -93,6 +109,12 @@ func macCover(key string, n macNowPlaying) {
 
 // macControl: play / pause, next, previous in the app that plays.
 func macControl(cmd string) {
+	if macApp == "youtube" { // a browser: the keyboard's media keys
+		if k, ok := map[string]int{"playpause": 16, "next track": 17, "previous track": 18}[cmd]; ok {
+			C.os_media_key(C.int(k))
+		}
+		return
+	}
 	app := map[string]string{"spotify": "Spotify", "music": "Music"}[macApp]
 	if app == "" {
 		if running("Spotify") {

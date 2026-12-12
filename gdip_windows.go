@@ -117,7 +117,6 @@ const (
 	matrixPrepend                 = 0
 )
 
-
 func fl(v float32) uintptr { return uintptr(math.Float32bits(v)) }
 
 var gdipToken uintptr
@@ -558,7 +557,6 @@ func drawTextRight(g uintptr, f *Font, s string, xRight, y, maxW float32, c uint
 	r := RectF{xRight - maxW, y, maxW, f.size * 1.6}
 	call(gpDrawString, g, uintptr(unsafe.Pointer(&w[0])), uintptr(len(w)-1), f.font, uintptr(unsafe.Pointer(&r)), listFormatRight, brush(c))
 }
-
 
 // fillPathGradient fills a path with a vertical gradient from top to bottom colour.
 func fillPathGradient(g, path uintptr, top, bottom uint32, y0, y1 float32) {

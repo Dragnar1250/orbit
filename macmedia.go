@@ -12,7 +12,8 @@ import (
 type macNowPlaying struct {
 	App, State, Title, Artist, Album, Art string
 	Pos, Dur                              float64
-	Shuffle, Repeat                       int // -1 unknown; repeat 0 off, 1 this song, 2 all
+	Shuffle, Repeat                       int  // -1 unknown; repeat 0 off, 1 this song, 2 all
+	Est                                   bool // YouTube without the browser's JavaScript: the position is Orbit's guess
 }
 
 // macNumber reads AppleScript numbers in any locale ("12,5" in Turkish, "1.234,5", "3.0E+2").
@@ -49,6 +50,10 @@ func parseMacNowPlaying(out string) (macNowPlaying, bool) {
 	}
 	n.Title, n.Artist, n.Album = strings.TrimSpace(f[2]), strings.TrimSpace(f[3]), strings.TrimSpace(f[4])
 	n.Pos, n.Dur = macNumber(f[5]), macNumber(f[6])
+	n.Est = strings.TrimSpace(f[5]) == "?"
+	if n.App == "youtube" { // a browser tab: "Artist - Song (Official Video)" by "ArtistVEVO"
+		n.Title, n.Artist = ytTrack(n.Title, n.Artist)
+	}
 	if n.App == "spotify" && n.Dur > 10000 { // Spotify says milliseconds
 		n.Dur /= 1000
 	}
@@ -81,13 +86,16 @@ func parseMacNowPlaying(out string) (macNowPlaying, bool) {
 	return n, true
 }
 
-// pickMacPlayer: with both apps open, the one playing wins (then Spotify).
-func pickMacPlayer(sp, mu macNowPlaying, spOK, muOK bool) (macNowPlaying, bool) {
+// pickMacPlayer: the one playing wins (Spotify, then Music, then YouTube in a browser); when
+// nothing plays, Spotify or Music paused.
+func pickMacPlayer(sp, mu, yt macNowPlaying, spOK, muOK, ytOK bool) (macNowPlaying, bool) {
 	switch {
 	case spOK && sp.State == "playing":
 		return sp, true
 	case muOK && mu.State == "playing":
 		return mu, true
+	case ytOK && yt.State == "playing":
+		return yt, true
 	case spOK:
 		return sp, true
 	case muOK:
@@ -136,13 +144,40 @@ const macPlayersScript = `function run() {
       out.push([p[1], st, c(t.name()), c(t.artist()), c(t.album()), c(a.playerPosition()), c(t.duration()), art, sh, rp].join("\t"));
     } catch (e) {}
   });
+  // YouTube in a browser: the playing tab's song (the page's own media info when the browser lets
+  // Apple Events run JavaScript — View → Developer → Allow JavaScript from Apple Events — else the
+  // tab's title, and Orbit guesses the position)
+  var js = "(function(){var v=document.querySelector('video'),m=navigator.mediaSession&&navigator.mediaSession.metadata;" +
+    "return [v?(v.paused?'paused':'playing'):'none',m&&m.title?m.title:document.title,m&&m.artist?m.artist:'',v?v.currentTime:'',v?v.duration:''].join('\\u0001')})()";
+  var yt = null, isYT = function (u) { return /youtube\.com\/watch|music\.youtube\.com/.test(String(u)); };
+  ["Google Chrome", "Microsoft Edge", "Brave Browser", "Arc", "Vivaldi", "Safari"].forEach(function (name) {
+    if (yt && yt[1] === "playing") return;
+    try {
+      var a = Application(name);
+      if (!a.running()) return;
+      a.windows().forEach(function (w) {
+        w.tabs().forEach(function (t) {
+          if (yt && yt[1] === "playing") return;
+          var u = t.url();
+          if (!isYT(u)) return;
+          var title = name === "Safari" ? t.name() : t.title(), r = null;
+          try { r = String(name === "Safari" ? a.doJavaScript(js, { in: t }) : t.execute({ javascript: js })).split("\u0001"); } catch (e) {}
+          var line = r && r.length >= 5 && r[0] !== "none" ?
+            ["youtube", r[0], c(r[1]), c(r[2]), "", c(r[3]), c(r[4]), "", "", ""] :
+            ["youtube", "playing", c(title), "", "", "?", "", "", "", ""];
+          if (!yt || line[1] === "playing") yt = line;
+        });
+      });
+    } catch (e) {}
+  });
+  if (yt) out.push(yt.join("\t"));
   return out.join("\n");
 }`
 
 // parseMacPlayers: the script's answer → the player to follow.
 func parseMacPlayers(out string) (macNowPlaying, bool) {
-	var sp, mu macNowPlaying
-	var spOK, muOK bool
+	var sp, mu, yt macNowPlaying
+	var spOK, muOK, ytOK bool
 	for _, ln := range strings.Split(out, "\n") {
 		n, ok := parseMacNowPlaying(ln)
 		switch n.App {
@@ -150,7 +185,9 @@ func parseMacPlayers(out string) (macNowPlaying, bool) {
 			sp, spOK = n, ok
 		case "music":
 			mu, muOK = n, ok
+		case "youtube":
+			yt, ytOK = n, ok
 		}
 	}
-	return pickMacPlayer(sp, mu, spOK, muOK)
+	return pickMacPlayer(sp, mu, yt, spOK, muOK, ytOK)
 }

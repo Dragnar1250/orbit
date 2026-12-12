@@ -101,8 +101,8 @@ void *fs_open(double x, double y, double w, double h) {
 	NSScreen *sc = screenFor(x, y, w, h);
 	fsWin = [[OrbitFSWindow alloc] initWithContentRect:sc.frame styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO screen:sc];
 	[fsWin setFrame:sc.frame display:NO];
-	fsWin.opaque = NO; // see-through where the music video shows
-	fsWin.backgroundColor = NSColor.clearColor;
+	fsWin.opaque = YES;
+	fsWin.backgroundColor = NSColor.blackColor;
 	fsWin.hasShadow = NO;
 	fsWin.releasedWhenClosed = NO;
 	fsWin.level = NSMainMenuWindowLevel + 1; // over the menu bar and the Dock
@@ -203,3 +203,5 @@ int os_open_url(const char *u) {
 	NSURL *url = [NSURL URLWithString:[NSString stringWithUTF8String:u]];
 	return url && [[NSWorkspace sharedWorkspace] openURL:url];
 }
+
+int fs_ctrl_down(void) { return (NSEvent.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagControl)) != 0; }
