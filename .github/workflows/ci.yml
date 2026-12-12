@@ -97,7 +97,7 @@ jobs:
             ~/Library/Application Support/OrbitLyrics/*.log
           if-no-files-found: ignore
       - name: Keep the tested Orbit-mac.zip on the draft release "mac-preview" (not public)
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v1.25-mac')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
