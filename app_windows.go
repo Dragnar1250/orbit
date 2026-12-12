@@ -535,6 +535,9 @@ func showMenu() {
 	menuItem(m, idFullscreen, "Full screen\tCtrl+Alt+F", fs != nil)
 	st := call(pCreatePopupMenu)
 	for i, n := range styleNames {
+		if isHidden(hiddenStyles, i) {
+			continue
+		}
 		menuItem(st, idStyleBase+i, tStyle(n), cfg.LyricsStyle == i)
 	}
 	subMenu(m, "Lyrics style", st)
@@ -724,10 +727,6 @@ func settingsChanged(key string) {
 	switch key {
 	case "FPS":
 		applyFPS()
-		installMouseHook()
-		registerHotkey()
-		call(pSetTimer, mainHwnd, 1, 1000, 0) // safety net: keeps things alive if frames ever stall
-		go frameLoop()
 	case "OffsetSec":
 		media.SetOffset(cfg.OffsetSec)
 	case "WeatherF", "ShowWeather", "WeatherCity":
@@ -975,24 +974,58 @@ func tick() {
 		bands, bass, active = demoBands(now)
 	}
 	ui := uiScale()
-	if fs != nil { // full screen covers the desktop: only it is drawn
-		atomic.StoreInt32(&bandsWanted, b2i(cfg.Motion != moStill || cfg.FsCover == 2)) // the stage's lyrics / the record move with the beat
+	if fs != nil { // full screen covers the desktop: only it is drawn (and the screen glow, if wanted over it)
+		over := cfg.FsGlow && glowView != nil                                                                          // (its own switch: the desktop glow can stay off)
+		atomic.StoreInt32(&bandsWanted, b2i(cfg.Motion != moStill || cfg.FsCover == 2 || (over && cfg.GlowMode == 0))) // the stage's lyrics / the record move with the beat
 		fs.Update(now, snap, bands, bass)
+		if over {
+			fresh := !glowOverCinema
+			glowOverCinema = true
+			g0 := time.Now()
+			glowPresentMs = 0
+			glowView.Update(now, snap, bands, bass, ui) // (30 times a second at most, after the frame)
+			if d := time.Since(g0); d > 500*time.Microsecond {
+				glowCost += (d.Seconds()*1000 - glowCost) * 0.2
+				if demoOn() && now.Sub(glowLogAt) > 3*time.Second {
+					glowLogAt = now
+					logf("glow over full screen: %.1f ms a glow frame (%.1f ms showing it, last)", glowCost, glowPresentMs)
+				}
+			}
+			if fresh || now.Sub(glowRaisedAt) > time.Second {
+				glowView.raise()
+				glowRaisedAt = now
+			}
+		} else if glowOverCinema { // turned off while full screen is open
+			glowOverCinema = false
+			glowView.hideAll()
+		}
 		needRedraw, layoutDirty, styleDirty = false, false, false
 		saveConfigIfDue(false)
 		return
 	}
+	if glowOverCinema { // full screen has closed: the glow goes back to its desktop rules
+		glowOverCinema = false
+		styleDirty = true
+	}
 	if snap.Playing {
 		prefetchHiRes(snap.Track)
 	}
+	tickT0 := time.Now()
+	defer func() { deskBudget(time.Since(tickT0)) }()
 	if vinyl != nil {
+		dt0 := time.Now()
 		vinyl.Update(now, snap, bands, bass, ui)
+		deskProf("vinyl", dt0)
 	}
 	if halo != nil {
+		dt0 := time.Now()
 		halo.Update(now, snap, bands, bass, active, ui)
+		deskProf("halo", dt0)
 	}
 	if lyricView != nil {
+		dt0 := time.Now()
 		lyricView.Update(now, snap, bass, ui)
+		deskProf("lyrics", dt0)
 	}
 	if clockView != nil {
 		clockView.Update(now, snap, bass, ui)
@@ -1086,7 +1119,7 @@ func desktopFPS(snap MediaSnap, now time.Time) int32 {
 		return 2 // everything is behind the game: just keep the song position and lyrics in step
 	}
 	if snap.Playing && snap.Track != nil {
-		return int32(fps)
+		return int32(min(fps, deskCap))
 	}
 	idle := 10
 	if snap.Track == nil {
@@ -1113,6 +1146,7 @@ func uiScale() float64 {
 // tried in a child process: if anything there crashes, the app still runs (with fallbacks).
 func probeMain() {
 	runtime.LockOSThread()
+	setPriority(false)
 	fmt.Println("PROBE_START")
 	if s := newSMTC(); s != nil {
 		fmt.Println("SMTC_INIT")
@@ -1344,3 +1378,47 @@ func main() {
 	saveConfigIfDue(true)
 	logf("exit")
 }
+
+// deskCap: the desktop's own frame-rate ceiling. When drawing a frame takes more than half
+// the time between frames (a big screen, a slow PC), the rate steps down (60 → 45 → 30 → 20),
+// so Orbit never keeps a core busy all the time and the rest of the PC stays smooth; it steps
+// back up when there is room again.
+var deskCap = 60
+var deskEMA float64 // ms
+
+func deskBudget(d time.Duration) {
+	ms := float64(d.Microseconds()) / 1000
+	deskEMA += (ms - deskEMA) * 0.05
+	per := 1000 / float64(min(max(cfg.FPS, 1), deskCap))
+	steps := []int{60, 45, 30, 20}
+	i := 0
+	for i < len(steps)-1 && steps[i] > deskCap {
+		i++
+	}
+	switch {
+	case deskEMA > per*0.5 && i < len(steps)-1:
+		deskCap, deskEMA = steps[i+1], deskEMA*0.8
+	case deskEMA < per*0.22 && i > 0:
+		deskCap = steps[i-1]
+	}
+}
+
+// clearCanvas empties the widget's picture with a plain memory clear (GDI+'s Clear is very
+// slow on big canvases). Only for a canvas with no clip set.
+func (w *Widget) clearCanvas() {
+	c := w.canvas
+	if c == nil {
+		return
+	}
+	if px := pix(c); px != nil {
+		call(gpFlush, c.g, 1)
+		clear(px)
+		return
+	}
+	gClear(c.g, 0)
+}
+
+var glowRaisedAt time.Time // when the glow was last put back over full screen
+
+var glowCost float64 // ms one glow frame takes over full screen (smoothed)
+var glowLogAt time.Time

@@ -394,3 +394,15 @@ func init() {
 		return "en"
 	}
 }
+
+// setPriority: on the desktop Orbit is decoration — it runs below normal priority, so a
+// busy moment of its own never takes time from the mouse, games or other apps. Full screen
+// is what you are watching: normal priority.
+func setPriority(fullScreen bool) {
+	cls := uintptr(0x4000) // BELOW_NORMAL_PRIORITY_CLASS
+	if fullScreen {
+		cls = 0x20 // NORMAL_PRIORITY_CLASS
+	}
+	cur, _, _ := kernel32.NewProc("GetCurrentProcess").Call()
+	kernel32.NewProc("SetPriorityClass").Call(cur, cls)
+}

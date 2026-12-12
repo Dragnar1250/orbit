@@ -7,7 +7,6 @@ package main
 
 import (
 	"math"
-	"runtime"
 	"sync"
 )
 
@@ -78,20 +77,27 @@ func cinemaLayout(W, H float64, withLyrics, big bool) cinLayout {
 	l.Album = y + U*66
 	l.Text = rectF{l.Art.X, y, A, U * 90}
 	y += U * (38 + 28 + 22 + 26)
-	l.Prog = rectF{l.Art.X, math.Round(y), A, math.Max(2, math.Round(U*4))}
-	l.ProgHit = rectF{l.Art.X - U*8, y - U*16, A + U*16, U * 36}
+	// the time line and the buttons: four fifths of the cover's width (the whole width looked
+	// long and heavy under a big cover), left-aligned with the text — or centred under it
+	CW := math.Round(math.Min(A*0.8, U*560))
+	cx0 := l.Art.X
+	if !withLyrics {
+		cx0 = l.Art.X + (A-CW)/2
+	}
+	l.Prog = rectF{math.Round(cx0), math.Round(y), CW, math.Max(2, math.Round(U*3.5))}
+	l.ProgHit = rectF{cx0 - U*8, y - U*16, CW + U*16, U * 36}
 	l.Times = y + U*14
 	y += U * (10 + 24 + 22)
 	// (the region redrawn for the buttons: room around them for the play button's glow)
-	l.Ctrl = rectF{l.Art.X - U*20, math.Round(y-U*10) + 1, A + U*40, math.Round(U * 76)}
-	cy := y + U*28
-	cx := l.Art.X + A/2
-	// shuffle · previous · PLAY · next · repeat, spread over the cover's width
-	sizes := [5]float64{34, 44, 56, 44, 34}
-	offs := [5]float64{-0.34, -0.18, 0, 0.18, 0.34}
+	l.Ctrl = rectF{cx0 - U*20, math.Round(y-U*10) + 1, CW + U*40, math.Round(U * 70)}
+	cy := y + U*26
+	cx := cx0 + CW/2
+	// shuffle · previous · PLAY · next · repeat, spread over the time line's width
+	sizes := [5]float64{30, 38, 48, 38, 30}
+	offs := [5]float64{-0.38, -0.2, 0, 0.2, 0.38}
 	for i := range l.Buttons {
 		s := sizes[i] * U
-		bx := cx + offs[i]*A
+		bx := cx + offs[i]*CW
 		l.Buttons[i] = rectF{math.Round(bx - s/2), math.Round(cy - s/2), math.Round(s), math.Round(s)}
 	}
 	l.Next = rectF{l.Art.X, y + U*(56+18), A, U * 40}
@@ -231,7 +237,7 @@ func mixFrames(dst, a, b []uint32, t float64) {
 			dst[i] = rb | ag
 		}
 	}
-	parts := runtime.NumCPU()
+	parts := workers()
 	if parts > 16 {
 		parts = 16
 	}
@@ -291,7 +297,7 @@ func grain(px []uint32, amp int) {
 		}
 	}
 	n := len(px)
-	parts := runtime.NumCPU()
+	parts := workers()
 	if parts > 16 {
 		parts = 16
 	}
@@ -373,17 +379,27 @@ func blendWhite(dst []uint32, dw, dh int, src []uint32, sw, sh, dx, dy, sx0, sy0
 // bloomFrom shrinks the ink (alpha) of a premultiplied w×h image by k and blurs it (three box
 // passes of the given radius ≈ a gaussian). The small result (gw×gh) is what addBloom spreads.
 func bloomFrom(src []uint32, w, h, k, radius int) ([]uint16, int, int) {
+	return bloomFromBox(src, w, h, k, radius, [4]int{0, 0, w, h})
+}
+
+// bloomFromBox: bloomFrom when only box (x0, y0, x1, y1) holds anything.
+func bloomFromBox(src []uint32, w, h, k, radius int, box [4]int) ([]uint16, int, int) {
 	if k < 1 || w <= 0 || h <= 0 || len(src) < w*h {
 		return nil, 0, 0
 	}
 	gw, gh := (w+k-1)/k, (h+k-1)/k
 	sums := make([]uint32, gw*gh)
-	parallelRows(gh, func(ga, gb int) {
-		for gy := ga; gy < gb; gy++ {
+	gx0, gy0 := max(0, box[0]/k), max(0, box[1]/k)
+	gx1, gy1 := min(gw, (box[2]+k-1)/k), min(gh, (box[3]+k-1)/k)
+	if gx1 <= gx0 || gy1 <= gy0 {
+		gx0, gy0, gx1, gy1 = 0, 0, 0, 0
+	}
+	parallelRows(gy1-gy0, func(ga, gb int) {
+		for gy := gy0 + ga; gy < gy0+gb; gy++ {
 			out := sums[gy*gw : gy*gw+gw]
 			for y := gy * k; y < min(gy*k+k, h); y++ {
 				row := src[y*w : y*w+w]
-				for gx := range out {
+				for gx := gx0; gx < gx1; gx++ {
 					var t uint32
 					for _, p := range row[gx*k : min(gx*k+k, w)] {
 						t += p >> 24
@@ -597,7 +613,7 @@ func rotateOver(dst []uint32, dw, dh int, src []uint32, sw, sh int, cx, cy, L, a
 			}
 		}
 	}
-	n := runtime.NumCPU()
+	n := workers()
 	if n < 2 || (x1-x0)*(y1-y0) < 40000 {
 		rows(y0, y1)
 		return
@@ -649,7 +665,7 @@ func overBlit(dst []uint32, dw, dh int, src []uint32, sw, sh, dx, dy int, clip [
 			}
 		}
 	}
-	n := runtime.NumCPU()
+	n := workers()
 	if n < 2 || (x1-x0)*(y1-y0) < 60000 {
 		rows(y0, y1)
 		return
@@ -719,23 +735,33 @@ func overBlitFeather(dst []uint32, dw, dh int, src []uint32, sw, sh, dx, dy int,
 		return
 	}
 	ramp := func(d int) uint32 { return uint32(min(255, max(0, d*255/feather))) }
+	kx := make([]uint32, x1-x0) // the edge fade across a row, worked out once
+	for x := x0; x < x1; x++ {
+		sx := x - dx
+		kx[x-x0] = ramp(min(sx, sw-1-sx))
+	}
 	parallelRows(y1-y0, func(ya, yb int) {
 		for y := y0 + ya; y < y0+yb; y++ {
 			sy := y - dy
 			ky := ramp(min(sy, sh-1-sy))
-			for x := x0; x < x1; x++ {
-				s := src[sy*sw+x-dx]
+			srow := src[sy*sw+x0-dx : sy*sw+x1-dx]
+			drow := dst[y*dw+x0 : y*dw+x1]
+			for i, s := range srow {
 				if s == 0 {
 					continue
 				}
-				sx := x - dx
-				k := min(ky, ramp(min(sx, sw-1-sx)))
+				k := min(ky, kx[i])
 				if k < 255 {
 					s = mul255(s&0xFF00FF, k) | mul255(s>>8&0xFF00FF, k)<<8
 				}
-				d := dst[y*dw+x]
-				inv := 255 - s>>24
-				dst[y*dw+x] = s + (mul255(d&0xFF00FF, inv) | mul255(d>>8&0xFF00FF, inv)<<8)
+				sa := s >> 24
+				if sa == 255 {
+					drow[i] = s
+					continue
+				}
+				d := drow[i]
+				inv := 255 - sa
+				drow[i] = s + (mul255(d&0xFF00FF, inv) | mul255(d>>8&0xFF00FF, inv)<<8)
 			}
 		}
 	})
@@ -925,8 +951,8 @@ func ringsOver(dst []uint32, dw, dh int, cx, cy float64, rings []ring, col uint3
 			for x := xa; x < xb; x++ {
 				dx := float64(x) + 0.5 - cx
 				if inHalf > 0 && math.Abs(dx) < inHalf-1 {
-					if dx < 0 {
-						x = int(cx+inHalf) - 2 // jump over the hole in the middle
+					if t := int(cx+inHalf) - 2; dx < 0 && t > x {
+						x = t // jump over the hole in the middle
 					}
 					continue
 				}
@@ -948,6 +974,286 @@ func ringsOver(dst []uint32, dw, dh int, cx, cy float64, rings []ring, col uint3
 				al := (255*av + (d>>24)*inv) >> 8
 				row[x] = al<<24 | r<<16 | g<<8 | bb
 			}
+		}
+	})
+}
+
+// glowOver lays a soft round light (GDI+'s path-gradient glow: col at the centre fading
+// linearly to nothing at radius r) over dst, inside clip, leaving out a hole (the record).
+func glowOver(dst []uint32, dw, dh int, cx, cy, r float64, col uint32, clip [4]int, hx, hy, hr float64) {
+	a0 := float64(col>>24) / 255
+	if a0 <= 0 || r <= 1 || len(dst) < dw*dh {
+		return
+	}
+	x0, y0 := max(int(cx-r), clip[0], 0), max(int(cy-r), clip[1], 0)
+	x1, y1 := min(int(cx+r)+1, clip[2], dw), min(int(cy+r)+1, clip[3], dh)
+	if x1 <= x0 || y1 <= y0 {
+		return
+	}
+	// the colour at each distance, looked up by the squared distance (no square root per pixel)
+	const N = 1024
+	var lut [N + 1]uint32
+	for k := 0; k <= N; k++ {
+		a := a0 * (1 - math.Sqrt(float64(k)/N))
+		sa := uint32(a*255 + 0.5)
+		lut[k] = sa<<24 | uint32(float64(col>>16&255)*a+0.5)<<16 | uint32(float64(col>>8&255)*a+0.5)<<8 | uint32(float64(col&255)*a+0.5)
+	}
+	r2 := r * r
+	scale := N / r2
+	hin2, hout2 := 0.0, 0.0
+	if hr > 0 {
+		hin2, hout2 = math.Max(0, hr-0.5)*math.Max(0, hr-0.5), (hr+0.5)*(hr+0.5)
+	}
+	rows := func(ya, yb int) {
+		for y := ya; y < yb; y++ {
+			fy := float64(y) + 0.5 - cy
+			if fy*fy >= r2 {
+				continue
+			}
+			half := math.Sqrt(r2 - fy*fy)
+			xa, xb := max(x0, int(cx-half)), min(x1, int(cx+half)+1)
+			hy2 := float64(y) + 0.5 - hy
+			row := dst[y*dw : y*dw+dw]
+			for x := xa; x < xb; x++ {
+				fx := float64(x) + 0.5 - cx
+				d2 := fx*fx + fy*fy
+				if d2 >= r2 {
+					continue
+				}
+				s := lut[int(d2*scale)]
+				if hr > 0 {
+					hx2 := float64(x) + 0.5 - hx
+					h2 := hx2*hx2 + hy2*hy2
+					if h2 <= hin2 {
+						continue
+					}
+					if h2 < hout2 { // the record's edge, anti-aliased
+						k := uint32((math.Sqrt(h2) - hr + 0.5) * 255)
+						s = mul255(s&0xFF00FF, k) | mul255(s>>8&0xFF00FF, k)<<8
+					}
+				}
+				sa := s >> 24
+				if sa == 0 {
+					continue
+				}
+				d := row[x]
+				inv := 255 - sa
+				row[x] = s + (mul255(d&0xFF00FF, inv) | mul255(d>>8&0xFF00FF, inv)<<8)
+			}
+		}
+	}
+	n := workers()
+	if n < 2 || (x1-x0)*(y1-y0) < 60000 {
+		rows(y0, y1)
+		return
+	}
+	var wg sync.WaitGroup
+	step := (y1 - y0 + n - 1) / n
+	for ya := y0; ya < y1; ya += step {
+		wg.Add(1)
+		go func(ya, yb int) { defer wg.Done(); rows(ya, yb) }(ya, min(y1, ya+step))
+	}
+	wg.Wait()
+}
+
+// lineOver draws an anti-aliased straight line with flat ends (a GDI+ pen line) of width w
+// and colour col (alpha included) over dst, inside clip.
+func lineOver(dst []uint32, dw, dh int, x1, y1, x2, y2, w float64, col uint32, clip [4]int) {
+	a0 := float64(col>>24) / 255
+	dx, dy := x2-x1, y2-y1
+	L := math.Hypot(dx, dy)
+	if a0 <= 0 || L < 1e-3 || w <= 0 || len(dst) < dw*dh {
+		return
+	}
+	ux, uy := dx/L, dy/L
+	hw := w / 2
+	pad := hw + 1
+	x0, y0 := max(int(math.Min(x1, x2)-pad), clip[0], 0), max(int(math.Min(y1, y2)-pad), clip[1], 0)
+	xe, ye := min(int(math.Max(x1, x2)+pad)+1, clip[2], dw), min(int(math.Max(y1, y2)+pad)+1, clip[3], dh)
+	cr, cg, cb := float64(col>>16&255), float64(col>>8&255), float64(col&255)
+	cov := func(d float64) float64 { return math.Max(0, math.Min(1, d+0.5)) } // d: inside by d pixels
+	for y := y0; y < ye; y++ {
+		py := float64(y) + 0.5 - y1
+		row := dst[y*dw : y*dw+dw]
+		for x := x0; x < xe; x++ {
+			px := float64(x) + 0.5 - x1
+			along := px*ux + py*uy
+			across := math.Abs(px*uy - py*ux)
+			c := cov(hw-across) * cov(math.Min(along, L-along))
+			if w < 1 {
+				c *= w
+			}
+			if c <= 0 {
+				continue
+			}
+			a := a0 * c
+			sa := uint32(a*255 + 0.5)
+			if sa == 0 {
+				continue
+			}
+			s := sa<<24 | uint32(cr*a+0.5)<<16 | uint32(cg*a+0.5)<<8 | uint32(cb*a+0.5)
+			d := row[x]
+			inv := 255 - sa
+			row[x] = s + (mul255(d&0xFF00FF, inv) | mul255(d>>8&0xFF00FF, inv)<<8)
+		}
+	}
+}
+
+// overBlitScaled lays src (premultiplied BGRA, sw×sh, placed at dx,dy) over dst scaled by
+// sx, sy about its own centre, with bilinear sampling and an overall alpha (0–255), only
+// inside clip. Transparent parts cost almost nothing (most of a lyrics canvas is empty).
+func overBlitScaled(dst []uint32, dw, dh int, src []uint32, sw, sh, dx, dy int, sx, sy float64, clip [4]int, alpha int) {
+	if sx <= 0 || sy <= 0 || alpha <= 0 || len(src) < sw*sh || len(dst) < dw*dh || sw < 2 || sh < 2 {
+		return
+	}
+	cx, cy := float64(dx)+float64(sw)/2, float64(dy)+float64(sh)/2
+	hw, hh := float64(sw)/2*sx, float64(sh)/2*sy
+	x0, y0 := max(int(cx-hw)-1, clip[0], 0), max(int(cy-hh)-1, clip[1], 0)
+	x1, y1 := min(int(cx+hw)+2, clip[2], dw), min(int(cy+hh)+2, clip[3], dh)
+	if x1 <= x0 || y1 <= y0 {
+		return
+	}
+	ka := uint32(min(alpha, 255))
+	isx, isy := 1/sx, 1/sy
+	parallelRows(y1-y0, func(a, b int) {
+		for y := y0 + a; y < y0+b; y++ {
+			fy := (float64(y)+0.5-cy)*isy + float64(sh)/2 - 0.5
+			if fy < -1 || fy > float64(sh) {
+				continue
+			}
+			iy := int(math.Floor(fy))
+			ty := uint32((fy - float64(iy)) * 256)
+			drow := dst[y*dw : y*dw+dw]
+			for x := x0; x < x1; x++ {
+				fx := (float64(x)+0.5-cx)*isx + float64(sw)/2 - 0.5
+				if fx < -1 || fx > float64(sw) {
+					continue
+				}
+				ix := int(math.Floor(fx))
+				var p00, p10, p01, p11 uint32
+				if iy >= 0 && iy < sh {
+					r := src[iy*sw : iy*sw+sw]
+					if ix >= 0 && ix < sw {
+						p00 = r[ix]
+					}
+					if ix+1 >= 0 && ix+1 < sw {
+						p10 = r[ix+1]
+					}
+				}
+				if iy+1 >= 0 && iy+1 < sh {
+					r := src[(iy+1)*sw : (iy+1)*sw+sw]
+					if ix >= 0 && ix < sw {
+						p01 = r[ix]
+					}
+					if ix+1 >= 0 && ix+1 < sw {
+						p11 = r[ix+1]
+					}
+				}
+				if p00|p10|p01|p11 == 0 {
+					continue
+				}
+				tx := uint32((fx - float64(ix)) * 256)
+				s := lerpPx(lerpPx(p00, p10, tx), lerpPx(p01, p11, tx), ty)
+				if ka < 255 {
+					s = mul255(s&0xFF00FF, ka) | mul255(s>>8&0xFF00FF, ka)<<8
+				}
+				sa := s >> 24
+				if sa == 0 {
+					continue
+				}
+				if sa == 255 {
+					drow[x] = s
+					continue
+				}
+				d := drow[x]
+				inv := 255 - sa
+				drow[x] = s + (mul255(d&0xFF00FF, inv) | mul255(d>>8&0xFF00FF, inv)<<8)
+			}
+		}
+	})
+}
+
+// lerpPx mixes two premultiplied pixels, t in 0–256.
+func lerpPx(a, b, t uint32) uint32 {
+	if t == 0 || a == b {
+		return a
+	}
+	const m = 0xFF00FF
+	it := 256 - t
+	rb := ((a&m)*it + (b&m)*t) >> 8 & m
+	ag := ((a>>8&m)*it + (b>>8&m)*t) >> 8 & m
+	return rb | ag<<8
+}
+
+// contentBox: the smallest box holding every visible pixel of a canvas (x0, y0, x1, y1);
+// all zero when it is empty. A lyrics canvas is mostly air: drawing, restoring and pushing
+// only this box saves most of the work.
+func contentBox(px []uint32, w, h int) [4]int {
+	if len(px) < w*h || w <= 0 || h <= 0 {
+		return [4]int{}
+	}
+	y0, y1 := -1, -1
+	x0, x1 := w, 0
+	for y := 0; y < h; y++ {
+		row := px[y*w : y*w+w]
+		a := -1
+		for x, v := range row {
+			if v != 0 {
+				a = x
+				break
+			}
+		}
+		if a < 0 {
+			continue
+		}
+		b := a
+		for x := w - 1; x > a; x-- {
+			if row[x] != 0 {
+				b = x
+				break
+			}
+		}
+		if y0 < 0 {
+			y0 = y
+		}
+		y1 = y
+		x0, x1 = min(x0, a), max(x1, b)
+	}
+	if y0 < 0 {
+		return [4]int{}
+	}
+	return [4]int{x0, y0, x1 + 1, y1 + 1}
+}
+
+// crispCover: a cover enlarged mag times across the screen, made to look its best.
+//   - up to 2.6×: an unsharp mask as wide as the enlargement (a 3×3 sharpen only touched the
+//     edges of the stretched pixels): the cover's own detail comes back.
+//   - more (a small cover from the player): its JPEG blocks, enlarged, turned into hard blotches
+//     when sharpened — they are smoothed away instead, a little, and the detail is left alone.
+func crispCover(px []uint32, w, h int, mag float64) {
+	if mag <= 1.05 || len(px) < w*h {
+		return
+	}
+	if mag > 2.6 {
+		blurRGB(px, w, h, max(1, int(mag*0.3+0.5)), 2)
+		return
+	}
+	soft := append([]uint32(nil), px...)
+	blurRGB(soft, w, h, max(1, int(mag*0.9+0.5)), 2)
+	k := int32(141) // 0.55
+	if mag < 1.3 {
+		k = 90 // 0.35: a sharp cover a little enlarged only needs its edges back
+	}
+	parallelRows(h, func(a, b int) {
+		for i := a * w; i < b*w; i++ {
+			c, s := px[i], soft[i]
+			var out uint32 = 0xFF000000
+			for sh := uint(0); sh < 24; sh += 8 {
+				v, bl := int32(c>>sh&255), int32(s>>sh&255)
+				v += (v - bl) * k >> 8
+				out |= uint32(min(max(v, 0), 255)) << sh
+			}
+			px[i] = out
 		}
 	})
 }

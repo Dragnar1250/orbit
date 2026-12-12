@@ -140,6 +140,11 @@ func demoLoop() {
 		n := i % len(demoSongs)
 		if covers[n] == nil {
 			covers[n] = demoCover(n, 640)
+			if f := os.Getenv("ORBIT_DEMO_COVER"); f != "" { // a real cover to look at
+				if b, err := os.ReadFile(f); err == nil {
+					covers[n] = b
+				}
+			}
 		}
 		media.SetCover(key, covers[n])
 		at := time.Now()
@@ -447,4 +452,53 @@ func demoBands(now time.Time) (b [nBands]float32, bass float32, active bool) {
 		b[i] = float32(math.Max(0, (1-f)*0.6*beat+0.25*(0.5+0.5*math.Sin(t*3+f*9))*(1-f*0.5)))
 	}
 	return b, float32(0.2 + 0.8*beat), true
+}
+
+// deskProf: in the test mode, the time each desktop widget takes, logged every 5 s.
+var deskP = map[string]time.Duration{}
+var deskN = map[string]int{}
+var deskAt time.Time
+
+func deskProf(name string, t0 time.Time) {
+	if !demoOn() {
+		return
+	}
+	deskP[name] += time.Since(t0)
+	deskN[name]++
+	if deskAt.IsZero() {
+		deskAt = time.Now()
+	}
+	if time.Since(deskAt) > 5*time.Second {
+		line := ""
+		for k, v := range deskP {
+			line += fmt.Sprintf("  %s %d× %.2f ms", k, deskN[k], float64(v.Microseconds())/1000/float64(max(1, deskN[k])))
+		}
+		logf("desk:%s over %.1fs", line, time.Since(deskAt).Seconds())
+		deskP, deskN, deskAt = map[string]time.Duration{}, map[string]int{}, time.Now()
+	}
+}
+
+var secAt time.Time
+
+// secProf: in the test mode, the time since the last mark goes to name ("" just starts).
+func secProf(name string) {
+	if !demoOn() {
+		return
+	}
+	if name != "" {
+		deskP[name] += time.Since(secAt)
+		deskN[name]++
+		if deskAt.IsZero() {
+			deskAt = time.Now()
+		}
+		if time.Since(deskAt) > 5*time.Second {
+			line := ""
+			for k, v := range deskP {
+				line += fmt.Sprintf("  %s %d× %.2f ms", k, deskN[k], float64(v.Microseconds())/1000/float64(max(1, deskN[k])))
+			}
+			logf("desk:%s over %.1fs", line, time.Since(deskAt).Seconds())
+			deskP, deskN, deskAt = map[string]time.Duration{}, map[string]int{}, time.Now()
+		}
+	}
+	secAt = time.Now()
 }

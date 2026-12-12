@@ -76,6 +76,8 @@ type FullView struct {
 
 	hiKey, hiBusy string
 	hiImg         uintptr
+	hiTries       int // looked again (Spotify\'s cover may come in later)
+	hiNext        time.Time
 	hiVer         int
 
 	mouseAt   time.Time
@@ -171,6 +173,8 @@ func openFullscreen() {
 	}
 	atomic.StoreInt32(&fpsNow, 60)
 	vsyncStart(f.hwnd)
+	setPriority(true)
+	setFullscreenWorkers(true)
 	f.say("Press H for shortcuts")
 	logf("full screen (Cinema) on %dx%d", W, H)
 }
@@ -181,7 +185,12 @@ func closeFullscreen() {
 		return
 	}
 	fs = nil
+	// how smooth it was (for a report: Orbit's folder → orbit.log)
+	logf("full screen closed: %dx%d, %.1f ms a frame, %.0f Hz screen, %d fps asked — %s — %s", f.winW, f.winH, f.cin.frameMs,
+		1e9/math.Max(1, float64(refreshNs.Load())), cfg.FsFPS, frameStats(), profLine())
 	vsyncStop()
+	setPriority(false)
+	setFullscreenWorkers(false)
 	if f.hwnd != 0 {
 		call(pDestroyWindow, f.hwnd)
 	}
@@ -356,23 +365,51 @@ func (f *FullView) Update(now time.Time, snap MediaSnap, bands [nBands]float32, 
 }
 
 func (f *FullView) fetchHiRes(t *Track) {
-	if !cfg.FsHiRes || t == nil || f.hiKey == t.Key || f.hiBusy == t.Key {
+	if !cfg.FsHiRes || t == nil || f.hiBusy == t.Key {
 		return
 	}
-	key, title, artist := t.Key, t.Title, t.Artist
+	if f.hiKey == t.Key { // found, or looked for: look again a few times while there is none
+		if f.hiImg != 0 || f.hiTries >= 4 || time.Now().Before(f.hiNext) {
+			return
+		}
+		f.hiTries++
+		f.hiNext = time.Now().Add(8 * time.Second)
+		key, title := t.Key, t.Title
+		f.hiBusy = key
+		go func() {
+			defer func() { recover() }()
+			b := spotifyCover(title)
+			if b != nil {
+				_ = os.WriteFile(hiResPath(key), b, 0o644)
+			}
+			runOnUI(func() {
+				if fs == nil || fs.hiBusy != key {
+					return
+				}
+				fs.hiBusy = ""
+				if b != nil {
+					fs.useHiRes(key, b)
+				}
+			})
+		}()
+		return
+	}
+	f.hiTries, f.hiNext = 0, time.Now().Add(8*time.Second)
+	key, title, artist, album := t.Key, t.Title, t.Artist, t.Album
 	// already on disk (fetched earlier, or in the background while the song played): no wait
 	if b, err := os.ReadFile(hiResPath(key)); err == nil && len(b) > 0 {
 		f.useHiRes(key, b)
 		return
 	}
 	f.hiBusy = key
+	ref := coverRef(key) // the player's own cover: the big one must be the same picture
 	go func() {
 		defer func() {
 			if r := recover(); r != nil {
 				logf("hi-res cover panic: %v", r)
 			}
 		}()
-		b := fetchHiResCached(key, title, artist)
+		b := fetchHiResCached(key, title, artist, album, ref)
 		runOnUI(func() {
 			if fs == nil || fs.hiBusy != key {
 				return
@@ -386,8 +423,8 @@ func (f *FullView) fetchHiRes(t *Track) {
 // useHiRes shows the big cover if it really is this song's (iTunes may find another one).
 func (f *FullView) useHiRes(key string, b []byte) {
 	img := imageFromBytes(b)
-	if img != 0 && cover.key == key && cover.img != 0 && imageDiff(img, cover.img) > 0.16 {
-		logf("hi-res cover does not match the player's — keeping the original")
+	if img != 0 && cover.key == key && cover.img != 0 && imageDiff(img, cover.img) > 0.30 {
+		logf("hi-res cover does not match the player's (%.2f) — keeping the original", imageDiff(img, cover.img))
 		freeImage(img)
 		img = 0
 	}
@@ -400,16 +437,31 @@ func (f *FullView) useHiRes(key string, b []byte) {
 
 func hiResPath(key string) string {
 	h := sha1.Sum([]byte(key))
-	return filepath.Join(appDir(), "cache", "hires2k-"+hex.EncodeToString(h[:8])+".jpg")
+	return filepath.Join(appDir(), "cache", "bigcover-"+hex.EncodeToString(h[:8])+".jpg")
 }
 
 // fetchHiResCached downloads the big cover once and keeps it (an empty file = none found).
-func fetchHiResCached(key, title, artist string) []byte {
+// iTunes by song, by album, then Deezer; only the same picture as the player's (ref).
+func fetchHiResCached(key, title, artist, album string, ref *coverSig) []byte {
 	p := hiResPath(key)
 	if b, err := os.ReadFile(p); err == nil {
+		if len(b) > 0 {
+			return b
+		}
+		// none found before: Spotify may know it now (connected later, or its answer came in)
+		if b = spotifyCover(title); b == nil {
+			return nil
+		}
+		_ = os.WriteFile(p, b, 0o644)
 		return b
 	}
-	b := fetchCoverHiRes(title, artist)
+	b, answered := findBigCover(title, artist, album, ref)
+	if len(b) == 0 && (ref == nil || !answered) {
+		return nil // offline, or not checked against the player's cover: try again later
+	}
+	if len(b) == 0 {
+		logf("big cover: none found for %q", title)
+	}
 	_ = os.MkdirAll(filepath.Dir(p), 0o755)
 	if os.WriteFile(p+".tmp", b, 0o644) == nil {
 		_ = os.Rename(p+".tmp", p)
@@ -425,7 +477,13 @@ func pruneHiRes(n int) {
 		_ = os.Remove(p)
 	}
 	pruneGlob("sq-*.jpg", 200) // Spotify queue pictures
-	pruneGlob("hires2k-*.jpg", n)
+	pruneGlob("bigcover-*.jpg", n)
+	old, _ = filepath.Glob(filepath.Join(appDir(), "cache", "hires2k-*.jpg"))   // 1.14–1.23's (iTunes only)
+	old2, _ := filepath.Glob(filepath.Join(appDir(), "cache", "cover2k-*.jpg")) // 1.23.3's (bad Windows match)
+	old = append(old, old2...)
+	for _, p := range old {
+		_ = os.Remove(p)
+	}
 }
 
 func pruneGlob(pattern string, n int) {
@@ -456,34 +514,36 @@ func prefetchHiRes(t *Track) {
 		return
 	}
 	hiPrefetchKey = t.Key
-	key, title, artist := t.Key, t.Title, t.Artist
+	key, title, artist, album := t.Key, t.Title, t.Artist, t.Album
 	go func() {
 		defer func() { recover() }()
 		time.Sleep(3 * time.Second) // the lyrics and the normal cover go first
-		fetchHiResCached(key, title, artist)
+		ch := make(chan *coverSig, 1)
+		runOnUI(func() { ch <- coverRef(key) })
+		var ref *coverSig
+		select {
+		case ref = <-ch:
+		case <-time.After(5 * time.Second):
+		}
+		fetchHiResCached(key, title, artist, album, ref)
 	}()
+}
+
+// coverRef: the player's cover of this song at 8×8 (nil if it has none yet). UI thread only.
+func coverRef(key string) *coverSig {
+	if cover.key != key || cover.img == 0 {
+		return nil
+	}
+	return sigFromHandle(cover.img)
 }
 
 // imageDiff: 0 = the same picture, 1 = opposite (compared at 8×8).
 func imageDiff(a, b uintptr) float64 {
-	A, B := newBitmap(8, 8), newBitmap(8, 8)
-	defer A.Free()
-	defer B.Free()
+	A, B := sigFromHandle(a), sigFromHandle(b)
 	if A == nil || B == nil {
 		return 0
 	}
-	drawCoverSquare(A.g, a, 0, 0, 8)
-	drawCoverSquare(B.g, b, 0, 0, 8)
-	var d float64
-	for y := 0; y < 8; y++ {
-		for x := 0; x < 8; x++ {
-			p, q := pixel(A.bmp, x, y), pixel(B.bmp, x, y)
-			for s := 0; s < 24; s += 8 {
-				d += math.Abs(float64(p>>s&255) - float64(q>>s&255))
-			}
-		}
-	}
-	return d / (64 * 3 * 255)
+	return sigDiff(A, B)
 }
 
 func fmtTime(s float64) string {

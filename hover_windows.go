@@ -202,11 +202,11 @@ func toolbarAction(name string, i int) {
 		withCfg(func() {
 			switch name {
 			case "lyrics":
-				cfg.LyricsStyle = (cfg.LyricsStyle + 1) % len(styleNames)
+				cfg.LyricsStyle = nextShown(cfg.LyricsStyle, len(styleNames), 1, hiddenStyles)
 			case "vinyl":
 				cfg.DiscStyle = (cfg.DiscStyle + 1) % len(discNames)
 			case "halo":
-				cfg.HaloStyle = (cfg.HaloStyle + 1) % len(visNames)
+				cfg.HaloStyle = nextShown(cfg.HaloStyle, len(visNames), 1, hiddenVis)
 			case "clock":
 				cfg.ClockStyle = (cfg.ClockStyle + 1) % len(clockStyleNames)
 			case "weather":

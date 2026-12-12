@@ -470,9 +470,10 @@ function slider(key, title, min, max, step, fmt, hint) {
     on: { input: e => { const v = step % 1 ? parseFloat(e.target.value) : parseInt(e.target.value, 10); out.textContent = fmt(v); set(key, v); } } });
   return rangeRow(title, hint, inp, out);
 }
+function hidden(kind, i) { return !!(S && S.hidden && (S.hidden[kind] || []).includes(i)); }
 function chips(key, options, cls, after) {
   const wrap = h("div", { class: "chips " + (cls || ""), "data-key": key });
-  options.forEach((o, i) => wrap.append(h("button", { class: "chip" + (C[key] === i ? " on" : ""), "data-i": i,
+  options.forEach((o, i) => (key === "Effect" || key === "FsEffect") && hidden("effects", i) ? 0 : wrap.append(h("button", { class: "chip" + (C[key] === i ? " on" : ""), "data-i": i,
     on: { click: () => { set(key, i, true); [...wrap.children].forEach(c => c.classList.toggle("on", +c.dataset.i === i)); if (after) after(i); } } }, o)));
   return wrap;
 }
@@ -918,6 +919,7 @@ function pageLyrics() {
   fillFonts(list, "");
   const grid = h("div", { class: "grid", id: "styles" });
   S.styles.forEach((n, i) => {
+    if (hidden("styles", i)) return;
     const pv = h("div", { class: "pv" }); pv.innerHTML = PV[n] || n;
     grid.append(h("div", { class: "card" + (C.LyricsStyle === i ? " on" : ""), "data-i": i, title: tStyle(n),
       on: { click: () => { set("LyricsStyle", i, true); [...grid.children].forEach(c => c.classList.toggle("on", +c.dataset.i === i)); const sb = document.getElementById("starBox"); if (sb) sb.style.display = n === "Constellation" ? "" : "none"; } } }, pv, h("div", { class: "nm" }, tStyle(n))));
@@ -1048,6 +1050,7 @@ function pageHalo() {
   const blurbs = ["Bars around the cover", "A line that wobbles", "Classic spectrum", "Mirrored both ways", "LED meter", "Smooth waveform", "Burst out on every kick", "Green phosphor trace", "A blob the music shapes"];
   const tiles = h("div", { class: "tiles", "data-key": "HaloStyle" });
   S.vis.forEach((n, i) => {
+    if (hidden("vis", i)) return;
     const pv = h("div", { class: "pv", "data-vis": i }); pv.innerHTML = visHTML(i, false);
     tiles.append(h("div", { class: "tile" + (C.HaloStyle === i ? " on" : ""), "data-i": i, on: { click: () => {
       set("HaloStyle", i, true); [...tiles.children].forEach(c => c.classList.toggle("on", +c.dataset.i === i)); refreshLive(); } } }, pv, h("div", { class: "nm" }, n), h("small", {}, blurbs[i] || "")));
@@ -1410,6 +1413,7 @@ function pageGlow() {
     ...sec("Where"), chips("GlowWhere", S.lists.glowWhere, "", () => updateSide()),
     h("div", { style: "height:6px" }),
     toggle("GlowFullscreen", "Keep glowing over full-screen apps", "Off by default, so games and films are left alone"),
+    toggle("FsGlow", "Also over Orbit's full screen", "Its own switch: on here, the glow shows in full screen even with the desktop glow off (G in full screen)"),
     ...sec("Look"),
     slider("GlowBright", "Brightness", 0.1, 1, 0.05, pct),
     slider("GlowReach", "Reach", 0.3, 2.5, 0.05, pct, "How far the light reaches into the screen"),
@@ -1457,7 +1461,7 @@ function pageFull() {
   // the lyrics stage: Lines, or any of the lyric styles — big, on the right half of the screen
   const stTiles = h("div", { class: "grid", "data-key": "FsStage" });
   const markSt = () => [...stTiles.children].forEach(c => c.classList.toggle("on", +c.dataset.i === C.FsStage));
-  S.lists.stages.forEach((n, i) => { const pv = h("div", { class: "pv" });
+  S.lists.stages.forEach((n, i) => { if (i > 0 && hidden("styles", i - 1)) return; const pv = h("div", { class: "pv" });
     pv.innerHTML = i === 0 ? `<div style="text-align:left;line-height:1.35"><div style="opacity:.3">I'm going back</div><div><b>to five</b><span style="opacity:.45"> oh five</span></div><div style="opacity:.3">if it's a seven</div></div>` : (PV[n] || n);
     stTiles.append(h("div", { class: "card" + (C.FsStage === i ? " on" : ""), "data-i": i, title: tStyle(n), on: { click: () => { set("FsStage", i, true); markSt(); refreshFs(true); } } }, pv, h("div", { class: "nm" }, tStyle(n)))); });
   // font: the five families, or any installed font
@@ -1515,6 +1519,7 @@ function pageFull() {
     ...sec("Colours", "For every effect except Lines (always white on the cover's colours)."), themes, custom,
     ...sec("On screen"),
     toggle("FsClock", "Clock", "Small, top left"),
+    toggle("FsGlow", "Screen glow", "Light along the screen's edges that moves with the music (G in full screen) — its look is set under Screen glow"),
     toggle("FsHiRes", "High-resolution covers", "Fetches a sharp 2000 px cover online when the player's is small — only kept when it matches"),
     ...sec("Up next", "Under the controls, from your Spotify queue. Windows only tells apps what plays now — connect your Spotify account once and Cinema shows what really plays next."),
     spotifyBox(),

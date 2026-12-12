@@ -19,6 +19,161 @@ Engine, Lively or a normal picture) and shows:
 Works with Spotify and anything in the Windows media controls. Lyrics: lrclib.net
 
 
+NEW IN 1.24.5  -  SCREEN GLOW IN FULL SCREEN; A CLEARER SONG LIST
+-----------------------------------------------------------------
+  - Screen glow over Orbit's full screen: Settings > Full screen > Screen
+    glow, or press G in full screen. It has its own switch (the desktop
+    glow can stay off) and uses the look set under Screen glow. Over full
+    screen its soft light is laid straight into the pixels on every core
+    (not hundreds of drawing calls a frame), at most 30 times a second,
+    and fewer if this PC finds it costly - the player's own frames come
+    first. Off by default: full screen is exactly as before unless you
+    turn it on.
+  - The song list beside the record: semibold titles, a little larger, and
+    brighter rows and artists - easier to read at a glance.
+
+NEW IN 1.24.4  -  CRISP SONG LIST BESIDE THE RECORD
+---------------------------------------------------
+  - The songs beside the turntable (Up next / Now playing / Played) still
+    follow the record's curve, but their text stands upright: turned, the
+    small letters could not sit on whole pixels and looked rough. Each
+    line also has a faint shadow, so it reads on light or busy wallpapers.
+
+NEW IN 1.24.3  -  QUIETER WHILE THE MUSIC IS PAUSED
+---------------------------------------------------
+  - While nothing plays, Windows sends Orbit no sound at all, and Orbit
+    re-opened its listening every 15 s (and wrote it in the log each time).
+    It now waits longer and longer (15 s, 30 s, then once a minute) and
+    writes it once; as soon as the music plays again it listens at once.
+
+NEW IN 1.24.2  -  NO BRIGHT LINE AT THE EDGES
+---------------------------------------------
+  - Full screen: on some covers a thin bright line showed along the top
+    and the left edge. Windows' drawing (GDI+) covered only half of the
+    first row and column when darkening the cover, so that row and column
+    stayed brighter. The background is now drawn on whole pixels and the
+    darkening reaches past every edge.
+
+NEW IN 1.24.1  -  FULL SCREEN CONTROLS IN PROPORTION
+---------------------------------------------------
+  - The time line and the buttons take four fifths of the cover's width
+    (they spanned all of it: long and heavy under a big cover or record);
+    the buttons, the line and the times are a little smaller and finer.
+  - The cover behind full screen: a sharp cover only a little enlarged
+    gets its edges back too (a light unsharp mask), not only bigger ones.
+
+NEW IN 1.24.0  -  FEWER, BETTER LOOKS; SHARPER COVERS ON THE DESKTOP
+-------------------------------------------------------------------
+  - Taken out of the lists (desktop and full screen): the lyrics looks
+    Glass, Slide, Rain, Focus, Ink, Split-flap and LED board; the Glass
+    text effect; the Oscilloscope visualizer. A saved setting that used
+    one of them moves to a look that is still there (Flow / Scatter, Soft
+    glow, Halo).
+  - The desktop widgets use the sharp cover too: once it has been found
+    (a few seconds into the song) an 800 px copy of it replaces Windows'
+    300 px one on the record's label, the visualizer and the song list.
+
+NEW IN 1.23.9  -  FULL SCREEN, BUILT ON 1.23.8: CLEANER COVER, MORE CORES
+-------------------------------------------------------------------------
+  - The cover across the screen is finished to suit how far it was
+    enlarged: a sharp cover a little enlarged gets an unsharp mask as wide
+    as the enlargement (its own detail comes back, not just crisper pixel
+    edges); a small cover enlarged many times is smoothed a little instead,
+    so its JPEG blocks no longer turn into hard white blotches.
+  - While full screen is open the drawing uses all but one of the PC's
+    cores (up to 8; half of them on the desktop, as before), so each frame
+    is ready sooner and fewer are late.
+
+NEW IN 1.23.8  -  ONE COVER, THE WHOLE SCREEN, SHARP
+---------------------------------------------------
+  - "Cover" background: back to one cover across the whole screen (1.23.7
+    showed it twice - a sharp square and a soft copy beside it). It now
+    comes from the sharp full-size cover (Spotify / iTunes), and when only
+    a smaller one is there it is crisped a little after enlarging.
+
+NEW IN 1.23.6  -  THE FULL-SCREEN COVER STRAIGHT FROM SPOTIFY, FULL SIZE
+------------------------------------------------------------------------
+  - With Spotify connected (the "Up next" list), the full-screen
+    background now uses Spotify's own cover at full size (often 1000 to
+    2000 px) - exactly the picture the player shows, so nothing has to be
+    looked up or compared. Windows itself only hands Orbit a 300 px copy,
+    which is what looked blurry when stretched over the whole screen.
+  - Without Spotify connected: iTunes and Deezer as before, now also
+    accepted when the artist's own cover is only a little off in colour.
+  - When the sharp cover is not there yet, full screen looks again a few
+    times (every 8 s) instead of giving up for the song.
+  - Press Q in full screen: it shows the cover's size and where it came
+    from ("big" = the sharp one, "player" = Windows' small one).
+
+NEW IN 1.23.5  -  THE SHARP FULL-SCREEN BACKGROUND, NOW ALSO ON WINDOWS
+-----------------------------------------------------------------------
+  - The real reason the "Cover" background stayed blurry on Windows: the
+    big cover was compared with Spotify's small one at 8x8 pixels, drawn
+    so roughly (a few single pixels, not an average) that a detailed cover
+    - clouds, grain - never looked "the same", and the sharp copy was
+    thrown away every time. The covers are now compared properly (averaged
+    from 64x64), so the 2000 px cover is used, as on the Mac. Covers that
+    were wrongly given up on are looked up again.
+  - Lyrics "Shadow" and "Outline" are clearly visible now: a soft drop
+    shadow, and an outline in the accent colour (black alone disappeared
+    on dark screens).
+  - Closing full screen writes how smooth it was to orbit.log.
+
+NEW IN 1.23.3  -  A SHARP COVER BEHIND FULL SCREEN, FOR EVERY SONG
+-----------------------------------------------------------------
+  - Spotify only gives Orbit a small cover (300 px). Spread across a big
+    screen it turned into grey mush whenever the sharp copy was not found.
+    Orbit now looks much harder for the big one: iTunes by song, then by
+    album, then Deezer - and only uses it when it really is the same
+    picture as the player's. Songs that found nothing before are tried
+    again.
+
+NEW IN 1.23.2  -  CHANGING THE FPS NO LONGER SLOWS ORBIT DOWN
+-------------------------------------------------------------
+  - Changing "FPS" in Settings used to start a second drawing loop (and
+    repeat the mouse, hotkey and timer setup) every time, so Orbit used
+    more and more CPU until it was restarted. Now it only changes the rate.
+
+NEW IN 1.23.1  -  THE COVER BACKGROUND, SHARP AGAIN
+---------------------------------------------------
+  - Cinema's "Cover" background is drawn as in 1.22.4 again: straight at
+    the screen's full size, with high-quality bicubic from the sharp
+    2000 px cover - no smaller picture enlarged, no blur.
+
+NEW IN 1.22.9  -  FASTER EVERYWHERE
+-----------------------------------
+  - Emptying a big picture before drawing it went through Windows (GDI+)
+    and was by far the slowest step of the lyrics and the visualizer; it
+    is a plain memory clear now. The full-screen lyrics draw about twice
+    as fast.
+  - Pulse, Stretch and Glow (the beat's motion) no longer redraw the words:
+    the finished words are scaled and lit as they are laid on the screen,
+    every frame, so they move smoothly with the beat at no cost.
+  - Only the part of the stage that holds words is copied, glowed and
+    pushed to the screen (most of it is empty).
+  - The record's edge fade, the soft lights behind the record and the
+    visualizer are quicker still.
+  - Measured on the same test PC against 1.22.5, a frame in full screen
+    takes 25-55 % less time, depending on the effect.
+
+NEW IN 1.22.8  -  LIGHT ON THE PC
+---------------------------------
+  - The desktop widgets were heavy: the record's ambient light, the
+    visualizer's glow and its hundreds of spokes, the groove light and the
+    turning record were drawn with slow Windows (GDI+) calls 60 times a
+    second, which on a big screen kept a core busy all the time and made
+    the whole PC - the mouse too - stutter. They are drawn in Orbit's own
+    fast code now (the same as full screen): the record is about 2.5x and
+    the visualizer about 3x lighter.
+  - Orbit runs below normal priority on the desktop (normal in full
+    screen), so it never takes time from the mouse, games or other apps.
+  - It uses at most half of the PC's cores for its pictures.
+  - If a frame still takes too long (a slow PC, a 4K screen), the desktop
+    steps its frame rate down by itself (60 > 45 > 30 > 20) and back up
+    when there is room.
+  - Fixed a rare endless loop when the groove light was drawn near the
+    middle of the record.
+
 NEW IN 1.22.7  -  SMOOTH AGAIN, SMALLER LEFT SIDE
 ------------------------------------------------
   - Full screen is smooth again: 1.22.6 redrew the big lyrics on almost

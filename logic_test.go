@@ -479,7 +479,7 @@ func TestSetFieldValidation(t *testing.T) {
 			t.Errorf("%s: %v", k, err)
 		}
 	}
-	if c.FPS != 60 || c.TextSize != 14 || c.Effect != len(effectNames)-1 || c.LyricsStyle != 0 || c.HaloBars != 240 || c.GlowAmount != 2 || c.TextColor != "#FFFFFF" || c.SpinRPM != 0 {
+	if c.FPS != 60 || c.TextSize != 14 || c.Effect != fxSoftGlow || c.LyricsStyle != 0 || c.HaloBars != 240 || c.GlowAmount != 2 || c.TextColor != "#FFFFFF" || c.SpinRPM != 0 {
 		t.Fatalf("not clamped: %+v", c)
 	}
 	for _, bad := range [][2]string{{"Nope", "1"}, {"Widgets", "{}"}, {"History", "[]"}, {"FPS", `"fast"`}, {"ShowArm", `"yes"`}} {
@@ -757,12 +757,12 @@ func TestNewStylesEffectsThemes(t *testing.T) {
 	}
 	c := defaultConfig()
 	for i := range styleNames {
-		if err := c.setField("LyricsStyle", json.RawMessage(strconv.Itoa(i))); err != nil || c.LyricsStyle != i {
+		if err := c.setField("LyricsStyle", json.RawMessage(strconv.Itoa(i))); err != nil || (c.LyricsStyle != i) != isHidden(hiddenStyles, i) {
 			t.Fatalf("style %d rejected", i)
 		}
 	}
 	for i := range effectNames {
-		if err := c.setField("Effect", json.RawMessage(strconv.Itoa(i))); err != nil || c.Effect != i {
+		if err := c.setField("Effect", json.RawMessage(strconv.Itoa(i))); err != nil || (c.Effect != i) != isHidden(hiddenEffects, i) {
 			t.Fatalf("effect %d rejected", i)
 		}
 	}
@@ -810,5 +810,25 @@ func TestStyleHelpers(t *testing.T) {
 	}
 	if lum(0xFFFFFFFF) < 0.99 || lum(0xFF000000) > 0.01 || lum(0xFFE8B04A) < 0.45 {
 		t.Fatal("lum")
+	}
+}
+
+func TestHiddenLooks(t *testing.T) {
+	c := defaultConfig()
+	c.LyricsStyle, c.Effect, c.FsEffect, c.HaloStyle, c.FsStage = stLED, fxGlass, fxGlass, visScope, 1+stRain
+	c.validateFields()
+	if c.LyricsStyle != stFlow || c.Effect != fxSoftGlow || c.FsEffect != fxSoftGlow || c.HaloStyle != visHalo || c.FsStage != 1+stScatter {
+		t.Fatalf("a removed look moves to one still offered: %d %d %d %d %d", c.LyricsStyle, c.Effect, c.FsEffect, c.HaloStyle, c.FsStage)
+	}
+	seen := 0
+	for i, k := 0, stScatter; i < 40; i++ {
+		k = nextShown(k, len(styleNames), 1, hiddenStyles)
+		if isHidden(hiddenStyles, k) {
+			t.Fatal("next look skips the removed ones")
+		}
+		seen++
+	}
+	if len(styleNames)-len(hiddenStyles) != 24 {
+		t.Fatal("24 lyrics styles left", len(styleNames)-len(hiddenStyles))
 	}
 }

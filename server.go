@@ -215,6 +215,7 @@ type stateResp struct {
 	Version  string                `json:"version"`
 	All      []string              `json:"all"`
 	Lists    map[string][]string   `json:"lists"`
+	Hidden   map[string][]int      `json:"hidden"` // 1.24: looks no longer offered (indexes)
 	Weather  Weather               `json:"weather"`
 	Now2     string                `json:"dateLong"` // today in the user's language, as the clock shows it
 	Now3     string                `json:"dateShort"`
@@ -342,6 +343,7 @@ func (s *SettingsServer) state(w http.ResponseWriter) {
 		Skies:   constellations,
 		Spotify: map[string]any{"connected": spConnected, "control": spControl, "error": spErr, "redirect": spotifyRedirect(s.port)},
 		Update:  updater.status(),
+		Hidden:  map[string][]int{"styles": hiddenStyles, "effects": hiddenEffects, "vis": hiddenVis},
 		Lists: map[string][]string{"clockStyles": clockStyleNames, "fontGroups": fontGroupNames, "clockColors": clockColorNames, "aligns": alignNames,
 			"weatherStyles": weatherStyleNames, "glowStyles": glowStyleNames, "glowWhere": glowWhereNames, "glowModes": glowModeNames,
 			"glowColors": glowColorNames, "glowScreens": glowScreenNames, "weatherKinds": weatherKindNames, "starShapes": starShapeNames,

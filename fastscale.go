@@ -7,6 +7,7 @@ package main
 import (
 	"runtime"
 	"sync"
+	"sync/atomic"
 )
 
 // scaleBilinear stretches src (sw×sh) into dst (dw×dh). Both are tightly packed rows of BGRA.
@@ -71,8 +72,32 @@ func lerp4(a, b, t uint32) uint32 {
 	return rb | ag<<8
 }
 
+// workers: how many cores Orbit's pixel work may use at once — half the PC (at least 2,
+// at most 6), so the desktop, the mouse and other apps always have room.
+func workers() int {
+	return int(scaleWorkersN.Load())
+}
+
+// scaleWorkersN: how many cores the pixel work uses — half of them on the desktop (the PC is
+// being used), all but one in full screen (Orbit is what is being watched).
+var scaleWorkersN atomic.Int32
+
+func init() { scaleWorkersN.Store(int32(scaleWorkers)) }
+
+// setFullscreenWorkers: more cores while full screen is open (up to 8), back after.
+func setFullscreenWorkers(on bool) {
+	n := scaleWorkers
+	if on {
+		n = max(n, min(runtime.NumCPU()-1, 8))
+	}
+	scaleWorkersN.Store(int32(max(n, 1)))
+}
+
 var scaleWorkers = func() int {
-	n := runtime.NumCPU()
+	n := runtime.NumCPU() / 2
+	if n < 2 {
+		n = min(2, runtime.NumCPU())
+	}
 	if n > 6 {
 		n = 6 // leave the rest of the PC alone
 	}
@@ -84,7 +109,7 @@ var scaleWorkers = func() int {
 
 // parallelRows runs job over [0,h) in a few bands at once.
 func parallelRows(h int, job func(y0, y1 int)) {
-	n := scaleWorkers
+	n := workers()
 	if h < 64 || n == 1 {
 		job(0, h)
 		return

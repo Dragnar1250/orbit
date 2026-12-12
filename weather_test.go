@@ -551,7 +551,7 @@ func TestHiResCover(t *testing.T) {
 	for k, v := range map[string]string{"FsFPS": "45", "FsTextSize": "999", "FsFont": `""`, "FsStage": "999", "FsTextColor": `"x"`} {
 		c.setField(k, json.RawMessage(v))
 	}
-	if c.FsFPS != 60 || c.FsTextSize != 200 || c.FsFont != "Segoe UI" || c.FsStage != len(styleNames) || c.FsTextColor != "#FFFFFF" {
+	if c.FsFPS != 60 || c.FsTextSize != 200 || c.FsFont != "Segoe UI" || c.FsStage != 1+stScatter || c.FsTextColor != "#FFFFFF" {
 		t.Fatalf("clamps %+v", c)
 	}
 	c.setField("FsFPS", json.RawMessage("30"))

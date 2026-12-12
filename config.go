@@ -65,6 +65,35 @@ const (
 	stLED  // 1.19: a scrolling LED dot-matrix panel
 )
 
+// 1.24: looks taken out of the lists (Mehmet's choice). Their code stays, so an old setting
+// still means the same thing; a saved one is moved to a look that is still offered.
+var hiddenStyles = []int{stGlass, stSlide, stRain, stFocus, stInk, stFlap, stLED}
+var hiddenEffects = []int{fxGlass}
+var hiddenVis = []int{visScope}
+
+func isHidden(list []int, i int) bool {
+	for _, h := range list {
+		if h == i {
+			return true
+		}
+	}
+	return false
+}
+
+// nextShown: the next (d = +1) or previous (d = -1) of n items after cur that is not hidden.
+func nextShown(cur, n, d int, hidden []int) int {
+	for k := 0; k < n; k++ {
+		cur = ((cur+d)%n + n) % n
+		if !isHidden(hidden, cur) {
+			return cur
+		}
+	}
+	return cur
+}
+
+// a stage (0 = Lines, else a style + 1) that is offered
+func stageHidden(st int) bool { return st > 0 && isHidden(hiddenStyles, st-1) }
+
 var effectNames = []string{"None", "Soft glow", "Strong glow", "Shadow", "Outline", "Neon", "Gradient", "Chromatic", "Long shadow", "Hollow", "Soft blur", "Glass"}
 
 const (
@@ -359,6 +388,7 @@ type Config struct {
 	GlowColorMode  int
 	GlowColor      string
 	GlowFullscreen bool // keep glowing over full-screen games / video
+	FsGlow         bool // 1.24.5: the screen glow over Orbit's own full screen too
 	GlowScreens    int
 	HaloBars       int
 	HaloLength     float64
@@ -387,7 +417,7 @@ type Config struct {
 
 const configVersion = 12
 
-const appVersion = "1.22.7"
+const appVersion = "1.24.5"
 
 var legacyFonts = []string{"Consolas", "Cascadia Mono", "Bahnschrift", "Segoe UI", "Segoe UI Black", "Impact", "Georgia", "Courier New", "Segoe Script", "Ink Free", "Lucida Console", "Trebuchet MS"}
 
@@ -635,6 +665,22 @@ func (c *Config) validateFields() {
 	c.HaloPulse = clampF(c.HaloPulse, 0, 0.2)
 	c.HaloGlow = clampF(c.HaloGlow, 0, 2)
 	c.FPS = clampI(c.FPS, 0, 60)
+	// last: a look taken out of the lists (after the clamps above, which may land on one)
+	if isHidden(hiddenStyles, c.LyricsStyle) {
+		c.LyricsStyle = stFlow
+	}
+	if isHidden(hiddenEffects, c.Effect) {
+		c.Effect = fxSoftGlow
+	}
+	if isHidden(hiddenEffects, c.FsEffect) {
+		c.FsEffect = fxSoftGlow
+	}
+	if isHidden(hiddenVis, c.HaloStyle) {
+		c.HaloStyle = visHalo
+	}
+	if stageHidden(c.FsStage) {
+		c.FsStage = 1 + stScatter
+	}
 }
 
 func (c *Config) validateWidgets() {

@@ -32,6 +32,7 @@ type loopback struct {
 	channels                   int
 	bits                       int
 	isFloat                    bool
+	quiet                      bool // this open is a retry after silence: no log line
 	rate                       float64
 }
 
@@ -89,7 +90,9 @@ func (l *loopback) open() bool {
 		l.close()
 		return false
 	}
-	logf("audio: loopback %d Hz, %d ch, %d bit, float=%v", int(l.rate), l.channels, l.bits, l.isFloat)
+	if !l.quiet {
+		logf("audio: loopback %d Hz, %d ch, %d bit, float=%v", int(l.rate), l.channels, l.bits, l.isFloat)
+	}
 	return true
 }
 
@@ -156,6 +159,8 @@ func audioLoop() {
 	buf := make([]float32, 0, 8192)
 	lastData := time.Now()
 	unwantedSince := time.Time{}
+	quietWait := 15 * time.Second // see below
+	quietOpen := false            // reopened only because nothing came: not logged again
 	for {
 		// nothing on screen reacts to the music: stop listening (closing the capture after a
 		// while also lets Windows' audio engine idle)
@@ -171,6 +176,7 @@ func audioLoop() {
 		}
 		unwantedSince = time.Time{}
 		if l.client == 0 {
+			l.quiet, quietOpen = quietOpen, false
 			if !l.open() {
 				time.Sleep(5 * time.Second)
 				continue
@@ -187,10 +193,15 @@ func audioLoop() {
 		}
 		if len(buf) > 0 {
 			lastData = time.Now()
+			quietWait = 15 * time.Second
 			spectrum.Feed(buf, l.rate)
-		} else if time.Since(lastData) > 15*time.Second {
-			// no packets for a while — maybe the default output device changed; reopen cheaply
+		} else if time.Since(lastData) > quietWait {
+			// no packets for a while — maybe the default output device changed; reopen. Paused
+			// music sends nothing too: then it is tried less and less often (15 s, 30 s, 60 s),
+			// not every 15 s for as long as the pause lasts.
 			l.close()
+			quietOpen = true
+			quietWait = min(quietWait*2, 60*time.Second)
 			continue
 		}
 		time.Sleep(20 * time.Millisecond)

@@ -167,7 +167,7 @@ func (cv *ClockView) Update(now time.Time, snap MediaSnap, bass float32, ui floa
 
 func (cv *ClockView) draw(now time.Time, W, H float32, pulse float32) {
 	g := cv.w.g()
-	gClear(g, 0)
+	cv.w.clearCanvas()
 	if pulse > 0 { // swell on the beat
 		s := 1 + 0.04*pulse
 		gTranslate(g, W/2, H/2)
@@ -477,7 +477,7 @@ func (wv *WeatherView) Update(now time.Time, ui float64) {
 
 func (wv *WeatherView) draw(d Weather, W, H float32, t float64, anim bool) {
 	g := wv.w.g()
-	gClear(g, 0)
+	wv.w.clearCanvas()
 	txt := textColor()
 	k := H / 160
 	style := cfg.WeatherStyle
@@ -792,9 +792,36 @@ type GlowView struct {
 	rnd     *rand.Rand
 	frameAt time.Time
 	empty   bool
+	// over full screen the soft strips are laid in Go, straight into the window's pixels
+	// (GDI+ gradient brushes, hundreds a frame, cost several milliseconds the full-screen
+	// player needs for its own frames); fast is on while that is so, strips collects them
+	fast   bool
+	strips []glowStrip
+}
+
+// glowStrip: one soft strip of light along a side (screen pixels): the rectangle, the side, the
+// edge it starts from (full colour) and how deep it fades to nothing.
+type glowStrip struct {
+	x0, y0, x1, y1 float32
+	side           int
+	edge, depth    float32
+	c              uint32
 }
 
 func newGlowView() *GlowView { return &GlowView{rnd: rand.New(rand.NewSource(time.Now().UnixNano()))} }
+
+// glowOverCinema: Orbit's full screen is open and the glow is wanted over it (FsGlow).
+var glowOverCinema bool
+
+// raise: the glow's windows back over everything (full screen puts itself on top when it is
+// clicked or comes back to the front). They never take a click, so this changes nothing else.
+func (gv *GlowView) raise() {
+	for _, p := range gv.parts {
+		if p.w.visible {
+			call(pSetWindowPos, p.w.hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE)
+		}
+	}
+}
 
 func (gv *GlowView) hideAll() {
 	for _, p := range gv.parts {
@@ -815,7 +842,7 @@ func (gv *GlowView) sides() []int {
 }
 
 func (gv *GlowView) Update(now time.Time, snap MediaSnap, bands [nBands]float32, bass float32, ui float64) {
-	if !cfg.ShowGlow {
+	if !cfg.ShowGlow && !glowOverCinema {
 		gv.hideAll()
 		return
 	}
@@ -825,6 +852,14 @@ func (gv *GlowView) Update(now time.Time, snap MediaSnap, bands [nBands]float32,
 	}
 	if fps == 0 {
 		fps = 5
+	}
+	if glowOverCinema { // over full screen: fewer glow frames when they turn out costly on this PC
+		switch {
+		case glowCost > 14:
+			fps = min(fps, 15)
+		case glowCost > 8:
+			fps = min(fps, 20)
+		}
 	}
 	if now.Sub(gv.frameAt) < time.Second/time.Duration(fps) && !styleDirty {
 		return
@@ -852,7 +887,7 @@ func (gv *GlowView) Update(now time.Time, snap MediaSnap, bands [nBands]float32,
 		if cfg.GlowScreens == 1 && !gv.prim[mi] {
 			continue
 		}
-		show := cfg.GlowFullscreen || !fullscreenOn(m)
+		show := cfg.GlowFullscreen || glowOverCinema || !fullscreenOn(m)
 		for _, sd := range sides {
 			if n >= len(gv.parts) {
 				w := newWidget("glow", "Glow")
@@ -1033,9 +1068,11 @@ func (gv *GlowView) colourAt(u float64, lv float32) uint32 {
 
 func (gv *GlowView) drawPart(p *glowPart, m RECT, wx, wy, T int) {
 	g := p.w.g()
-	gClear(g, 0)
+	p.w.clearCanvas()
 	gTranslate(g, -float32(wx), -float32(wy))
 	win := RECT{int32(wx), int32(wy), int32(wx + p.w.w), int32(wy + p.w.h)}
+	gv.fast = glowOverCinema
+	gv.strips = gv.strips[:0]
 	for _, sd := range gv.sides() {
 		// draw every side that reaches into this window (the corners belong to top / bottom)
 		x, y, w, h := gv.rectFor(m, sd, T, []int{})
@@ -1045,6 +1082,13 @@ func (gv *GlowView) drawPart(p *glowPart, m RECT, wx, wy, T int) {
 		}
 		gv.drawSide(g, m, sd, float32(T))
 	}
+	if gv.fast {
+		gv.fast = false
+		if px := pix(p.w.canvas); px != nil && len(gv.strips) > 0 {
+			call(gpFlush, g, 1)
+			stripsOver(px, p.w.canvas.w, p.w.canvas.h, wx, wy, gv.strips)
+		}
+	}
 	if cfg.GlowStyle == glComets {
 		gv.drawComets(g, p.mon, m, float32(T))
 	}
@@ -1052,8 +1096,12 @@ func (gv *GlowView) drawPart(p *glowPart, m RECT, wx, wy, T int) {
 		gv.drawEmbers(g, p.mon, m, float32(T), win)
 	}
 	gReset(g)
+	pt := time.Now()
 	p.w.present()
+	glowPresentMs += time.Since(pt).Seconds() * 1000
 }
+
+var glowPresentMs float64
 
 func (gv *GlowView) drawSide(g uintptr, m RECT, side int, T float32) {
 	L := edgeLen(m, side)
@@ -1131,6 +1179,11 @@ func (gv *GlowView) gradStrip(g uintptr, m RECT, side int, a, ln, depth float32,
 	}
 	x0, y0 := edgePoint(m, side, a, 0)
 	x1, y1 := edgePoint(m, side, a+ln, depth)
+	if gv.fast {
+		edge := [4]float32{float32(m.Top), float32(m.Right), float32(m.Bottom), float32(m.Left)}[side]
+		gv.strips = append(gv.strips, glowStrip{min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1), side, edge, depth, c})
+		return
+	}
 	ex, ey := edgePoint(m, side, a, 0)
 	ix, iy := edgePoint(m, side, a, depth)
 	rx, ry := math.Min(float64(x0), float64(x1)), math.Min(float64(y0), float64(y1))
@@ -1217,4 +1270,56 @@ func (gv *GlowView) drawEmbers(g uintptr, mon int, m RECT, T float32, win RECT) 
 		fillCircle(g, withAlpha(c, cfg.GlowBright*f*0.35), x, y, e.size*2.4)
 		fillCircle(g, withAlpha(mixColor(c, 0xFFFFFFFF, 0.5), cfg.GlowBright*f), x, y, e.size)
 	}
+}
+
+// stripsOver lays soft strips of light (screen coordinates) over a window's pixels (premultiplied
+// BGRA, the window at wx, wy): full colour at the screen's edge, fading straight to nothing at
+// the strip's depth — what the GDI+ gradient strips draw, on every core.
+func stripsOver(px []uint32, w, h, wx, wy int, strips []glowStrip) {
+	parallelRows(h, func(r0, r1 int) {
+		for _, st := range strips {
+			x0 := max(int(math.Floor(float64(st.x0)))-wx, 0)
+			x1 := min(int(math.Ceil(float64(st.x1)))-wx, w)
+			y0 := max(int(math.Floor(float64(st.y0)))-wy, r0)
+			y1 := min(int(math.Ceil(float64(st.y1)))-wy, r1)
+			if x0 >= x1 || y0 >= y1 {
+				continue
+			}
+			ca := float32(st.c>>24) / 255
+			cr, cg, cb := float32(st.c>>16&255), float32(st.c>>8&255), float32(st.c&255)
+			inv := 1 / st.depth
+			for y := y0; y < y1; y++ {
+				row := px[y*w : y*w+w]
+				sy := float32(y+wy) + 0.5
+				for x := x0; x < x1; x++ {
+					var d float32 // how far in from the edge
+					switch st.side {
+					case 0:
+						d = sy - st.edge
+					case 1:
+						d = st.edge - (float32(x+wx) + 0.5)
+					case 2:
+						d = st.edge - sy
+					default:
+						d = float32(x+wx) + 0.5 - st.edge
+					}
+					k := 1 - d*inv
+					if k <= 0 {
+						continue
+					}
+					if k > 1 {
+						k = 1
+					}
+					a := ca * k
+					p := row[x]
+					ia := 1 - a
+					pa := float32(p>>24)*ia + 255*a
+					pr := float32(p>>16&255)*ia + cr*a
+					pg := float32(p>>8&255)*ia + cg*a
+					pb := float32(p&255)*ia + cb*a
+					row[x] = uint32(pa+0.5)<<24 | uint32(pr+0.5)<<16 | uint32(pg+0.5)<<8 | uint32(pb+0.5)
+				}
+			}
+		}
+	})
 }

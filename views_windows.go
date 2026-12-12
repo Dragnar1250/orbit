@@ -68,7 +68,8 @@ func font(name string, size float64, bold bool) *Font {
 // Cover holds the decoded album art of the current song (shared by vinyl and halo).
 type Cover struct {
 	key string
-	ver int
+	ver int // changes whenever img does (the pictures made from it are made again)
+	src int // the player's cover version it came from
 	img uintptr
 }
 
@@ -83,16 +84,17 @@ func updateCover(t *Track) bool {
 		}
 		return false
 	}
-	if cover.key == t.Key && cover.ver == t.CoverVer {
+	if cover.key == t.Key && cover.src == t.CoverVer {
 		return false
 	}
 	freeImage(cover.img)
-	cover = Cover{key: t.Key, ver: t.CoverVer, img: imageFromBytes(t.Cover)}
+	cover = Cover{key: t.Key, ver: t.CoverVer * 8, src: t.CoverVer, img: imageFromBytes(t.Cover)}
 	if cover.img != 0 {
 		albumAccent = sampleAccent(cover.img)
+		go sharpDesktopCover(t.Key, cover.ver)
 		// the small copy for the song list is written a little later, not in the middle of
 		// the record change (encoding + disk on the UI thread made it stutter)
-		key, ver := t.Key, t.CoverVer
+		key, ver := t.Key, cover.ver
 		time.AfterFunc(2800*time.Millisecond, func() {
 			runOnUI(func() {
 				if cover.key == key && cover.ver == ver && cover.img != 0 {
@@ -118,6 +120,43 @@ func sampleAccent(img uintptr) uint32 {
 		}
 	}
 	return accentFromPixels(px)
+}
+
+// sharpDesktopCover: Windows hands Orbit a 300 px cover; the record's label, the visualizer and
+// the song list look softer for it on a big or scaled-up widget. Once the sharp cover has been
+// found for full screen (looked up in the background a few seconds into the song), an 800 px copy
+// of it takes the small one's place on the desktop too (800 px: sharp at any widget size, 2.5 MB).
+func sharpDesktopCover(key string, ver int) {
+	defer func() { recover() }()
+	var b []byte
+	for i := 0; i < 8 && len(b) == 0; i++ {
+		time.Sleep(2 * time.Second)
+		b, _ = os.ReadFile(hiResPath(key)) // (written by the look-up a few seconds into the song)
+	}
+	if len(b) == 0 {
+		return
+	}
+	small := sharpCopy(b, 800)
+	if small == nil {
+		return
+	}
+	runOnUI(func() {
+		if cover.key != key || cover.ver != ver || cover.img == 0 {
+			return
+		}
+		img := imageFromBytes(small)
+		if img == 0 {
+			return
+		}
+		if imageDiff(img, cover.img) > 0.30 { // not the same picture after all
+			freeImage(img)
+			return
+		}
+		freeImage(cover.img)
+		cover.img = img
+		cover.ver++
+		styleDirty = true
+	})
 }
 
 // drawCoverSquare draws img cropped to a centred square into (x, y, s, s).
@@ -1405,7 +1444,6 @@ func (v *VinylView) drawList(g uintptr, upNext []HistItem) {
 		}
 		return x
 	}
-	small := v.R < 150*float64(ui) // small wheel: no tilt (tilted small text goes soft)
 	// spacing: 21° — more when the minimum sizes make the rows taller than that (small wheels)
 	step := 21.0
 	if need := float64(floor(R*0.22, 30)*1.44/2+floor(R*0.16, 22)/2+6*ui) / (v.R * 1.16) * 180 / math.Pi; need > step {
@@ -1427,15 +1465,14 @@ func (v *VinylView) drawList(g uintptr, upNext []HistItem) {
 		a := deg * math.Pi / 180
 		ax := float32(math.Round(v.cx + v.sx*ra*math.Cos(a)))
 		ay := float32(math.Round(v.cy + v.sy*ra*math.Sin(a)))
+		// upright (1.24.4): the rows still follow the record's curve, but the text is not turned
+		// with it — turned, the small letters could not sit on whole pixels and looked rough
 		gTranslate(g, ax, ay)
-		if !small {
-			gRotate(g, float32(deg*0.4*v.sx*v.sy))
-		}
 		cs := floor(R*0.16, 22)
-		ts, as := floor(R*0.078, 11.5), floor(R*0.06, 9.5)
-		alpha := 0.5
+		ts, as := floor(R*0.082, 12), floor(R*0.064, 10)
+		alpha := 0.66
 		if it.slot < 0 {
-			alpha = 0.58 // what's coming is a little brighter than what's gone
+			alpha = 0.76 // what's coming is a little brighter than what's gone
 		}
 		if now {
 			cs, ts, as = floor(R*0.22, 30), floor(R*0.105, 14), floor(R*0.068, 10.5)
@@ -1446,10 +1483,7 @@ func (v *VinylView) drawList(g uintptr, upNext []HistItem) {
 		}
 		gap := floor(R*0.06, 7)
 		maxW := float32(math.Max(float64(R)*1.3, 150*float64(ui)))
-		fT := font("Segoe UI", float64(ts), false)
-		if now {
-			fT = font("Segoe UI Semibold", float64(ts), false)
-		}
+		fT := font("Segoe UI Semibold", float64(ts), false) // (semibold reads better small, on glass)
 		fA := font("Segoe UI", float64(as), false)
 		x0 := float32(0) // cover position (right side: grows to the left)
 		if v.sx < 0 {
@@ -1478,16 +1512,22 @@ func (v *VinylView) drawList(g uintptr, upNext []HistItem) {
 		}
 		freePath(path)
 		text := func(f *Font, s string, yy float32, c uint32) {
+			// on whole pixels, over a faint shadow one pixel down: crisp, and readable on a
+			// light or busy wallpaper too
 			yy = float32(math.Round(float64(yy)))
+			tx := float32(math.Round(float64(cs + gap)))
+			sh := withAlpha(0xFF000000, float64(c>>24)/255*0.55)
 			if v.sx > 0 {
-				drawText(g, f, s, cs+gap, yy, maxW, c)
+				drawText(g, f, s, tx, yy+1, maxW, sh)
+				drawText(g, f, s, tx, yy, maxW, c)
 			} else {
-				drawTextRight(g, f, s, -cs-gap, yy, maxW, c)
+				drawTextRight(g, f, s, -tx, yy+1, maxW, sh)
+				drawTextRight(g, f, s, -tx, yy, maxW, c)
 			}
 		}
 		y := -ts * 0.95
 		if it.label != "" {
-			lf := font("Segoe UI Semibold", float64(floor(R*0.042, 8)), false)
+			lf := font("Segoe UI Semibold", float64(floor(R*0.044, 9)), false)
 			la := 1.0
 			if !now {
 				la = 0.75
@@ -1515,7 +1555,7 @@ func (v *VinylView) drawList(g uintptr, upNext []HistItem) {
 			}
 		}
 		text(fT, it.title, y, withAlpha(txt, alpha))
-		artistC := withAlpha(txt, alpha*0.62)
+		artistC := withAlpha(txt, alpha*0.74)
 		if now {
 			artistC = withAlpha(mixColor(txt, tint, 0.45), 0.9) // the artist line carries the tint
 		}
@@ -1562,7 +1602,8 @@ func (v *VinylView) draw() {
 	if !full {
 		clipRect(g, float32(dirty.Left), float32(dirty.Top), float32(dirty.Right-dirty.Left), float32(dirty.Bottom-dirty.Top))
 	}
-	if bp := v.base.pixels(); v.w.offscreen && bp != nil && v.base.w == v.w.w && v.base.h == v.w.h {
+	secProf("")
+	if bp := v.base.pixels(); bp != nil && v.base.w == v.w.w && v.base.h == v.w.h {
 		// full screen: the cached layer back with a plain memory copy (big at 4K, slow through GDI+)
 		x0, y0, x1, y1 := 0, 0, v.w.w, v.w.h
 		if !full {
@@ -1578,9 +1619,11 @@ func (v *VinylView) draw() {
 		gImage(g, v.base.bmp, 0, 0, float32(v.w.w), float32(v.w.h))
 		call(gpSetCompositingMode, g, 0)
 	}
+	secProf("v.base")
 	if cfg.AmbVinyl && cfg.AmbBright > 0 {
 		v.drawAmbient(g, full, dirty)
 	}
+	secProf("v.amb")
 	settled := len(poses) == 1 && poses[0].rest && poses[0].show
 	if swapping && !settled { // the bare platter while the record is off it
 		fillCircle(g, 0xAA0C0C0F, cx, cy, R*0.99)
@@ -1590,7 +1633,7 @@ func (v *VinylView) draw() {
 	if settled && cfg.DiscGlow > 0 && v.bass > 0.02 { // the glow breathes with the bass
 		gc := discGlowColor()
 		a := math.Min(1, float64(v.bass)*1.4) * cfg.DiscGlow / 2
-		if v.w.offscreen { // full screen: the same rings, drawn in Go on every core
+		if true { // the rings in Go (GDI+ wide strokes are slow)
 			rs := make([]ring, 0, 3)
 			for i, wd := range []float64{0.16, 0.1, 0.05} {
 				rs = append(rs, ring{float64(R) * (1.0 + wd/2), float64(R) * wd, a * []float64{0.18, 0.3, 0.55}[i] * float64(gc>>24) / 255})
@@ -1602,6 +1645,7 @@ func (v *VinylView) draw() {
 			}
 		}
 	}
+	secProf("v.rings")
 	for _, pose := range poses {
 		if !pose.show || pose.lbl == nil {
 			continue
@@ -1611,7 +1655,7 @@ func (v *VinylView) draw() {
 			softGlow(g, px+R*0.05*float32(pose.lift), py+R*0.09*float32(pose.lift), R*1.12*sc, withAlpha(0xFF000000, 0.5*pose.lift*pose.alpha))
 		}
 		L := float32(pose.lbl.w) * sc
-		if v.w.offscreen { // full screen: a big record turns in Go, on every core (GDI+ is slow at this size)
+		if R >= 160 { // a big record turns in Go (GDI+ is slow at this size); a small one keeps GDI+'s sharper filter
 			if src := pose.lbl.pixels(); src != nil {
 				clip := [4]int{int(dirty.Left), int(dirty.Top), int(dirty.Right), int(dirty.Bottom)}
 				if full {
@@ -1639,6 +1683,7 @@ func (v *VinylView) draw() {
 			v.drawHolo(g, px, py, sc, pose.alpha, pose.rest)
 		}
 	}
+	secProf("v.rotate")
 	pose := recPose{rest: settled}
 	if pose.rest && cfg.GrooveLight {
 		v.drawGrooveLight(g)
@@ -1647,21 +1692,27 @@ func (v *VinylView) draw() {
 		fillPie(g, 0x14FFFFFF, cx-R, cy-R, 2*R, 2*R, -62, 34)
 		fillPie(g, 0x10FFFFFF, cx-R, cy-R, 2*R, 2*R, 118, 30)
 	}
+	secProf("v.groove")
 	if swapping && v.swapStyle == 1 {
 		sleeve, oldOne, _ := v.swapPose()
 		v.drawSleeve(g, sleeve, oldOne)
 	}
+	secProf("v.sleeve")
 	if cfg.ShowArm {
 		v.drawArm(g)
 	}
+	secProf("v.arm")
 	v.drawSparks(g)
+	secProf("v.sparks")
 	if v.scr.on {
 		v.drawScratchTime(g)
 	}
+	secProf("v.scr")
 	if v.np.ok && !v.w.offscreen {
 		snap := media.Snapshot()
 		v.drawNowLabel(g, snap.Playing && snap.Track != nil && cfg.FPS > 0, time.Now())
 	}
+	secProf("v.label")
 	if full {
 		v.w.present()
 		v.needFull = false
@@ -1669,6 +1720,7 @@ func (v *VinylView) draw() {
 		clipReset(g)
 		v.w.presentDirty(dirty)
 	}
+	secProf("v.present")
 }
 
 // drawHolo: the CD's rainbow turns a little with the disc (so it drifts across it) and
@@ -1743,26 +1795,27 @@ func ambientBlobs(g uintptr, cx, cy, r float32, t, bass float64, sx float32) {
 }
 
 func (v *VinylView) drawAmbient(g uintptr, full bool, dirty RECT) {
-	R, cx, cy := float32(v.R), float32(v.cx), float32(v.cy)
-	r := R * float32(1.62*cfg.AmbSize)
-	// only around the record, not over it
-	if full {
-		clipRect(g, 0, 0, float32(v.w.w), float32(v.w.h))
-	}
-	disc := newPath()
-	call(gpAddPathEllipse, disc, fl(cx-R), fl(cy-R), fl(2*R), fl(2*R))
-	clipExclude(g, disc)
+	R, cx, cy := float64(v.R), float64(v.cx), float64(v.cy)
+	r := R * 1.62 * cfg.AmbSize
 	bass := float64(v.bass)
 	if !v.playing {
 		bass = 0
 	}
-	ambientBlobs(g, cx, cy, r, v.ambT, bass, float32(v.sx))
-	freePath(disc)
+	// two soft lights around the record (not over it), drawn in Go: GDI+'s gradients at
+	// this size took most of the frame
+	t := v.ambT
+	lv := ambLevel(cfg.AmbEffect, t, bass)
+	a := cfg.AmbBright * lv * 0.55
+	c1, c2 := ambColor(t)
+	dx := math.Sin(t*0.23) * r * 0.06
+	clip := [4]int{int(dirty.Left), int(dirty.Top), int(dirty.Right), int(dirty.Bottom)}
 	if full {
-		clipReset(g)
-	} else {
-		clipRect(g, float32(dirty.Left), float32(dirty.Top), float32(dirty.Right-dirty.Left), float32(dirty.Bottom-dirty.Top))
+		clip = [4]int{0, 0, v.w.w, v.w.h}
 	}
+	call(gpFlush, g, 1)
+	dst := pix(v.w.canvas)
+	glowOver(dst, v.w.w, v.w.h, cx+v.sx*r*0.12+dx, cy-r*0.1, r, withAlpha(c1, a), clip, cx, cy, R)
+	glowOver(dst, v.w.w, v.w.h, cx-v.sx*r*0.18-dx, cy+r*0.06, r*0.78, withAlpha(c2, a*0.75), clip, cx, cy, R)
 }
 
 // nowLabel: where the song wheel's "NOW PLAYING" caption was drawn (in the wheel's own tilted
@@ -1877,7 +1930,7 @@ func (v *VinylView) drawCard(g uintptr) {
 
 // drawGrooveLight: the music lights up the grooves — bass on the outside, highs near the label.
 func (v *VinylView) drawGrooveLight(g uintptr) {
-	R, cx, cy := float32(v.R), float32(v.cx), float32(v.cy)
+	R := float32(v.R)
 	c := accent()
 	if cfg.DiscStyle != discPicture && cfg.DiscStyle != discBlack {
 		c = mixColor(discGlowColor(), 0xFFFFFFFF, 0.35)
@@ -1900,11 +1953,7 @@ func (v *VinylView) drawGrooveLight(g uintptr) {
 			continue
 		}
 		r := R * (0.975 - (0.975-inner)*float32(i)/float32(rings-1))
-		if v.w.offscreen {
-			rs = append(rs, ring{float64(r), float64(R*0.012 + lv*R*0.012), float64(lv) * 0.55 * float64(c>>24) / 255})
-			continue
-		}
-		strokeCircle(g, withAlpha(c, float64(lv)*0.55), cx, cy, r, R*0.012+lv*R*0.012)
+		rs = append(rs, ring{float64(r), float64(R*0.012 + lv*R*0.012), float64(lv) * 0.55 * float64(c>>24) / 255})
 	}
 	if len(rs) > 0 {
 		v.goRings(g, rs, c, v.lastDirty, false)
@@ -2153,26 +2202,38 @@ func (h *HaloView) draw(S int, bass float32) {
 	c := sz / 2
 	r := sz * 0.235
 	ca, cb := visColors()
-	gClear(g, 0)
+	secProf("")
+	h.w.clearCanvas()
 	if cfg.HaloBackdrop > 0 {
 		bg := roundRectPath(2, 2, W-4, H-4, sz*0.07)
 		fillPathColor(g, bg, withAlpha(0xFF0E0E13, 0.9*cfg.HaloBackdrop))
 		strokePath(g, bg, withAlpha(0xFFFFFFFF, 0.08*cfg.HaloBackdrop), 1)
 		freePath(bg)
 	}
+	secProf("h.clear")
+	// the soft lights in Go: GDI+'s gradients at this size took most of the frame
+	call(gpFlush, g, 1)
+	dst, whole := pix(h.w.canvas), [4]int{0, 0, h.w.w, h.w.h}
+	C := float64(c)
 	if cfg.AmbHalo && cfg.AmbBright > 0 {
-		ambientBlobs(g, c, c, sz*float32(math.Min(0.42, 0.33*cfg.AmbSize)), h.ambT, float64(bass), 1)
+		t, ar := h.ambT, float64(sz)*math.Min(0.42, 0.33*cfg.AmbSize)
+		a := cfg.AmbBright * ambLevel(cfg.AmbEffect, t, float64(bass)) * 0.55
+		c1, c2 := ambColor(t)
+		dx := math.Sin(t*0.23) * ar * 0.06
+		glowOver(dst, h.w.w, h.w.h, C+ar*0.12+dx, C-ar*0.1, ar, withAlpha(c1, a), whole, 0, 0, 0)
+		glowOver(dst, h.w.w, h.w.h, C-ar*0.18-dx, C+ar*0.06, ar*0.78, withAlpha(c2, a*0.75), whole, 0, 0, 0)
 	}
 	if cfg.HaloArtGlow {
 		ag := ca
 		if albumAccent != 0 {
 			ag = albumAccent | 0xFF000000
 		}
-		softGlow(g, c, c, sz*0.5, withAlpha(ag, 0.3+0.25*float64(bass)))
+		glowOver(dst, h.w.w, h.w.h, C, C, float64(sz)*0.5, withAlpha(ag, 0.3+0.25*float64(bass)), whole, 0, 0, 0)
 	}
 	if cfg.HaloGlow > 0 {
-		softGlow(g, c, c, r*1.55, withAlpha(ca, (0.16+0.3*float64(bass))*cfg.HaloGlow))
+		glowOver(dst, h.w.w, h.w.h, C, C, float64(r)*1.55, withAlpha(ca, (0.16+0.3*float64(bass))*cfg.HaloGlow), whole, 0, 0, 0)
 	}
+	secProf("h.glow")
 	// 8 pens from quiet to loud colour (+ wider, faint ones for the glow)
 	const steps = 8
 	style := cfg.HaloStyle
@@ -2196,28 +2257,25 @@ func (h *HaloView) draw(S int, bass float32) {
 		rb := r * 1.07
 		if style == visHalo {
 			bw := float32(math.Max(1.2, float64(2*math.Pi*float64(rb)/float64(n))*0.34))
+			// the spokes in Go (GDI+ wide anti-aliased lines are slow, and there are hundreds)
+			call(gpFlush, g, 1)
 			for pass := 0; pass < 2; pass++ {
 				if pass == 0 && cfg.HaloGlow <= 0 {
 					continue
 				}
-				var pens [steps]uintptr
-				for k := range pens {
-					col := mixColor(ca, cb, float64(k)/(steps-1))
-					if pass == 0 {
-						pens[k] = newPen(withAlpha(col, 0.22*math.Min(1, cfg.HaloGlow)), bw*2.6)
-					} else {
-						pens[k] = newPen(withAlpha(col, 0.95), bw)
-					}
-				}
 				for i := 0; i < n; i++ {
 					a := -math.Pi/2 + float64(i)/float64(n)*2*math.Pi
-					l := 2 + h.bars[i]*maxLen
+					l := float64(2 + h.bars[i]*maxLen)
 					k := int(math.Min(steps-1, float64(h.bars[i])*steps))
-					cs, sn := float32(math.Cos(a)), float32(math.Sin(a))
-					call(gpDrawLine, g, pens[k], fl(c+cs*rb), fl(c+sn*rb), fl(c+cs*(rb+l)), fl(c+sn*(rb+l)))
-				}
-				for _, p := range pens {
-					freePen(p)
+					col := mixColor(ca, cb, float64(k)/(steps-1))
+					w := float64(bw)
+					if pass == 0 {
+						col, w = withAlpha(col, 0.22*math.Min(1, cfg.HaloGlow)), w*2.6
+					} else {
+						col = withAlpha(col, 0.95)
+					}
+					cs, sn, R0 := math.Cos(a), math.Sin(a), float64(rb)
+					lineOver(dst, h.w.w, h.w.h, C+cs*R0, C+sn*R0, C+cs*(R0+l), C+sn*(R0+l), w, col, whole)
 				}
 			}
 		} else { // Ring: a wobbling outline around the cover
@@ -2242,13 +2300,19 @@ func (h *HaloView) draw(S int, bass float32) {
 			}
 			strokeCircle(g, withAlpha(ca, 0.35), c, c, rb+1, 1)
 		}
+		secProf("h.bars")
 		if h.label != nil {
 			pulse := 1 + float32(cfg.HaloPulse)*bass
 			L := float32(h.label.w) * pulse
-			gTranslate(g, c, c)
-			gRotate(g, float32(h.spin))
-			gImage(g, h.label.bmp, -L/2, -L/2, L, L)
-			gReset(g)
+			if src := h.label.pixels(); src != nil && L >= 200 { // a big cover turns in Go (GDI+ is slow at this size)
+				call(gpFlush, g, 1)
+				rotateOver(pix(h.w.canvas), h.w.w, h.w.h, src, h.label.w, h.label.h, float64(c), float64(c), float64(L), h.spin, 1, [4]int{0, 0, h.w.w, h.w.h})
+			} else {
+				gTranslate(g, c, c)
+				gRotate(g, float32(h.spin))
+				gImage(g, h.label.bmp, -L/2, -L/2, L, L)
+				gReset(g)
+			}
 			strokeCircle(g, withAlpha(0xFFFFFFFF, 0.35), c, c, L/2, 1.5)
 		}
 	case visBars, visMirror:
@@ -2334,7 +2398,9 @@ func (h *HaloView) draw(S int, bass float32) {
 	if framed("halo") {
 		editFrame(g, W, H, "halo", "Visualizer")
 	}
+	secProf("h.label")
 	h.w.present()
+	secProf("h.present")
 }
 
 // drawLabel: the turning, bass-pulsing cover in the middle.
@@ -3005,7 +3071,9 @@ func (lv *LyricsView) Update(now time.Time, snap MediaSnap, bass float32, ui flo
 	if sig != lv.sig || styleDirty || layoutDirty {
 		lv.sigBase, lv.drawnAt = base, now
 		lv.sig = sig
+		secProf("")
 		runs, bw, bh := lv.layout(style, L, idx, wi, typed, caret, prev, next, F, p, now)
+		secProf("r.layout")
 		lv.render(runs, bw, bh, F, style)
 		lv.place(newLine || layoutDirty || !lv.shown, ui)
 		if (newLine || !lv.shown) && animate {
@@ -4114,14 +4182,20 @@ func drawEffect(g, path uintptr, col uint32, size float32, effect int) {
 			strokePath(g, path, withAlpha(col|0xFF000000, a*[]float64{0.07, 0.12, 0.2, 0.35}[i]*math.Min(1.5, float64(amt))), size*0.5*amt*wm+1)
 		}
 		fillPathColor(g, path, col)
-	case fxShadow:
-		dx, dy := size*0.05*amt+1, size*0.07*amt+1
+	case fxShadow: // a soft drop shadow, big enough to see (it was a 2 px black copy: lost on any dark screen)
+		dx, dy := size*0.07*amt+2, size*0.10*amt+2
 		gTranslate(g, dx, dy)
-		fillPathColor(g, path, withAlpha(0xFF000000, a*0.7))
+		for i, wm := range []float32{1.0, 0.6, 0.3} { // soft edge
+			strokePath(g, path, withAlpha(0xFF000000, a*[]float64{0.18, 0.25, 0.35}[i]), size*0.16*amt*wm+1)
+		}
+		fillPathColor(g, path, withAlpha(0xFF000000, a*0.85))
 		gTranslate(g, -dx, -dy)
+		strokePath(g, path, withAlpha(0xFF000000, a*0.35), size*0.03+1) // a thin dark edge: the letters stand off
 		fillPathColor(g, path, col)
-	case fxOutline:
-		strokePath(g, path, withAlpha(0xFF000000, a*0.9), size*0.09*amt+1.5)
+	case fxOutline: // a clear outline in the accent colour (black alone vanished on dark screens), dark inside it
+		w := size*0.10*amt + 2
+		strokePath(g, path, withAlpha(accent()|0xFF000000, a), w)
+		strokePath(g, path, withAlpha(0xFF000000, a*0.85), w*0.45)
 		fillPathColor(g, path, col)
 	case fxNeon:
 		acc := accent()
@@ -4186,7 +4260,9 @@ func (lv *LyricsView) render(runs []run, bw, bh float32, F float64, style int) {
 		return
 	}
 	g := lv.w.g()
-	gClear(g, 0)
+	secProf("")
+	lv.w.clearCanvas()
+	secProf("r.clear")
 	ox := pad + bw/2
 	oy := pad
 	if editMode {
@@ -4221,6 +4297,7 @@ func (lv *LyricsView) render(runs []run, bw, bh float32, F float64, style int) {
 		}
 		drawRun(g, r, ox, oy, F, fx)
 	}
+	secProf("r.runs")
 	lyrBase.on = false
 	gReset(g)
 	if editMode {

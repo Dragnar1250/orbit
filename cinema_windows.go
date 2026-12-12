@@ -48,6 +48,11 @@ type cinState struct {
 	bloomW, bloomH      int
 	bloomAt             int      // the lyrics frame the glow was made for
 	bloomOn             float64  // strength (0 = the text effect isn't a glow)
+	bloomGain           float64  // × the strength this frame (the Glow motion)
+	mot                 float64  // the beat-driven motion, smoothed (0–1)
+	motSx, motSy        float64  // Pulse / Stretch: the scale the words are laid down at this frame
+	box                 [4]int   // where the stage's words are on their canvas (contentBox)
+	boxAt               int      // the lyrics frame it was found for
 	stageIdx            int      // the line the stage shows
 	stageOld            []uint32 // the line before, fading out over the new one (plain memory, reused)
 	stageOldW           int
@@ -340,8 +345,11 @@ func (f *FullView) cinemaFrame(now time.Time, snap MediaSnap, dt float64, bands 
 		if vinSig != c.vinSig {
 			c.vinSig = vinSig
 			if r, _, _ := f.vinylRect(); r.W > 0 && r.H > 0 {
+				secProf("")
 				f.cinemaRestore(r)
+				secProf("p.vinRestore")
 				f.cinemaVinylDraw()
+				secProf("p.vinDraw")
 				dirty = append(dirty, r)
 			}
 		}
@@ -354,14 +362,19 @@ func (f *FullView) cinemaFrame(now time.Time, snap MediaSnap, dt float64, bands 
 				c.stagePrev = cur
 			}
 			if r.W > 0 && r.H > 0 {
+				secProf("")
 				f.cinemaRestore(r)
+				secProf("p.lyrRestore")
 				f.cinemaLyrics(lines, lyrState)
+				secProf("p.lyrDraw")
 				dirty = append(dirty, r)
 			}
 		}
 	}
 	pt = profAdd(4, pt)
+	secProf("")
 	f.cinemaPresent(full, dirty)
+	secProf("present")
 	profAdd(5, pt)
 
 	// frames: 60 while something glides, 30 while the song plays (words fill), few when still
@@ -453,34 +466,31 @@ func (f *FullView) cinemaBackground(img uintptr) {
 		fillRectGrad(g, 0, h*0.55, w, h*0.45+1, 0, h*0.55, 0, h, 0x00000000, withAlpha(0xFF000000, 0.6*k))
 		fillRectGrad(g, 0, 0, w, h*0.2, 0, 0, 0, h*0.2, withAlpha(0xFF000000, 0.4*k), 0x00000000)
 	}
+	// Half-pixel offset for everything here: with GDI+'s default, a fill that starts at 0 covers
+	// only half of the first row and column (anti-aliased), so the darkening was half there and a
+	// bright 1 px line showed along the top and left edges of some covers.
+	call(gpSetPixelOffsetMode, c.bg.g, pixelOffsetHalf)
+	call(gpSetPixelOffsetMode, mg, pixelOffsetHalf)
+	defer call(gpSetPixelOffsetMode, c.bg.g, 0)
+	defer call(gpSetPixelOffsetMode, mg, 0)
 	if cfg.FsBg == cbCover && img != 0 { // the cover itself, across the screen, darkened
-		// A cover is a few hundred pixels: stretched over the screen its steps and JPEG noise
-		// grow with it. So it is drawn with high-quality bicubic at half the screen (from the
-		// sharp 2000 px cover when there is one), frosted with a real gaussian-like blur
-		// there (three box passes, ≈ 1.5 % of the screen height) and enlarged smoothly: the
-		// picture stays recognisable, nothing blocky or stepped is left.
+		// Drawn straight at the screen's full size (as in 1.22.4), with high-quality bicubic from
+		// the sharp 2000 px cover when there is one: no smaller picture enlarged, no blur.
 		g := c.bg.g
-		hw, hh := max(32, f.winW/2), max(18, f.winH/2)
-		if q := newCanvas(hw, hh); q != nil {
-			gClear(q.g, 0xFF000000)
-			call(gpSetInterpolationMode, q.g, interpHighQualityBicubic)
-			call(gpSetPixelOffsetMode, q.g, pixelOffsetHalf) // half-pixel: no dark seam at the edges
-			s := float32(math.Max(float64(hw), float64(hh))) * 1.06
-			drawCoverSquare(q.g, img, (float32(hw)-s)/2, (float32(hh)-s)/2, s)
-			call(gpFlush, q.g, 1)
-			qp := pix(q)
-			for i := range qp {
-				qp[i] |= 0xFF000000
+		gClear(g, 0xFF000000)
+		call(gpSetInterpolationMode, g, interpHighQualityBicubic)
+		call(gpSetPixelOffsetMode, g, pixelOffsetHalf) // half-pixel: no dark seam at the edges
+		s := float32(math.Max(float64(W), float64(H)))
+		drawCoverSquare(g, img, (W-s)/2, (H-s)/2, s)
+		call(gpSetInterpolationMode, g, interpBilinear)
+		// one cover, the whole screen. Enlarged, it is crisped a little (a smaller cover from the
+		// player stays as sharp as it can be); the sharp 1000–2000 px one hardly needs it
+		if iw, ih := imageSize(img); iw > 0 && ih > 0 {
+			if mag := float64(s) / math.Min(float64(iw), float64(ih)); mag > 1.05 {
+				crispCover(pix(c.bg), c.bg.w, c.bg.h, mag)
 			}
-			blurRGB(qp, hw, hh, max(3, hh/66), 3)
-			scaleSmooth(pix(c.bg), c.bg.w, c.bg.h, qp, hw, hh, &c.scaleTmp)
-			q.Free()
-		} else {
-			gClear(g, 0xFF000000)
-			s := float32(math.Max(float64(W), float64(H)))
-			drawCoverSquare(g, img, (W-s)/2, (H-s)/2, s)
 		}
-		fillRect(g, 0x8C000000, 0, 0, W, H)
+		fillRect(g, 0x8C000000, -1, -1, W+2, H+2)
 		shade(g, W, H, 1)
 		grain(pix(c.bg), 2)
 		return
@@ -719,10 +729,10 @@ func (f *FullView) cinemaHelp(g uintptr) {
 	l := f.cin.lay
 	U := float32(l.U)
 	W, H := float32(l.W), float32(l.H)
-	fillRect(g, 0x73000000, 0, 0, W, H)
+	fillRect(g, 0x73000000, -1, -1, W+2, H+2)
 	rows := [][2]string{{"Space", "Play / pause"}, {"← →", "Lyrics effect"}, {"Ctrl ← →", "Previous / next song"}, {"↑ ↓", "Lyrics bigger / smaller"},
 		{"E · T", "Text effect · colours"}, {"L", "Lyrics on / off"}, {"B", "Background"}, {"V", "Cover or record"},
-		{"R", "The record's look"}, {"A", "Tonearm colour"}, {"C", "Clock on / off"}, {"S", "Settings"}, {"Esc", "Leave full screen"}, {"Q", "Frame time"}}
+		{"R", "The record's look"}, {"A", "Tonearm colour"}, {"C", "Clock on / off"}, {"G", "Screen glow"}, {"S", "Settings"}, {"Esc", "Leave full screen"}, {"Q", "Frame time"}}
 	fk := font("Segoe UI Semibold", float64(19*U), false)
 	fv := font("Segoe UI", float64(19*U), false)
 	// each column as wide as its longest row (the words differ by language)
@@ -801,7 +811,7 @@ func (f *FullView) cinemaProgress(frac, elapsed, dur float64) {
 	U := float32(l.U)
 	p := l.Prog
 	hot := c.hover == cinHoverProg || c.drag
-	h := float32(math.Max(3, float64(5*U)))
+	h := float32(math.Max(3, float64(4*U)))
 	y := float32(p.Y+p.H/2) - h/2
 	if hot {
 		y -= h * 0.2
@@ -825,7 +835,7 @@ func (f *FullView) cinemaProgress(frac, elapsed, dur float64) {
 	}
 	fillCircle(g, 0x40000000, kx, y+h/2+kr*0.15, kr*1.05)
 	fillCircle(g, 0xFFFFFFFF, kx, y+h/2, kr)
-	ft := font("Segoe UI Semibold", float64(14*U), false)
+	ft := font("Segoe UI Semibold", float64(13*U), false)
 	if dur > 0 {
 		ty := float32(l.Times) + 4*U
 		drawText(g, ft, fmtTime(elapsed), x, ty, 120*U, 0xB8FFFFFF)
@@ -1287,6 +1297,9 @@ func (f *FullView) cinemaKey(vk int) {
 			return
 		}
 		n := cycle(cfg.FsStage, len(styleNames)+1, d)
+		for k := 0; k < len(styleNames) && stageHidden(n); k++ {
+			n = cycle(n, len(styleNames)+1, d)
+		}
 		f.set(func() { cfg.FsStage = n; cfg.FsLyrics = true }, "Lyrics · "+stageNames()[n])
 	case 0x26, 0x28:
 		d := 4
@@ -1314,16 +1327,27 @@ func (f *FullView) cinemaKey(vk int) {
 		f.set(func() { cfg.FsArm = n; cfg.FsCover = 2 }, "Tonearm · "+fsArmNames[n])
 	case 'E':
 		n := cycle(cfg.FsEffect, len(effectNames), 1)
+		if isHidden(hiddenEffects, n) {
+			n = cycle(n, len(effectNames), 1)
+		}
 		f.set(func() { cfg.FsEffect = n }, "Text effect · "+effectNames[n])
 	case 'T':
 		n := cycle(cfg.FsTheme, len(themes), 1)
 		f.set(func() { cfg.FsTheme = n }, "Lyrics colours · "+themes[n].Name)
+	case 'G':
+		f.set(func() { cfg.FsGlow = !cfg.FsGlow }, "Screen glow"+" · "+onOff(!cfg.FsGlow))
 	case 'C':
 		f.set(func() { cfg.FsClock = !cfg.FsClock }, "Clock · "+onOff(!cfg.FsClock))
 	case 'H', 0x70:
 		c.help = !c.help
 	case 'Q':
-		f.say(fmt.Sprintf("%d×%d · %.1f ms a frame", f.winW, f.winH, c.frameMs))
+		cw, _ := imageSize(cover.img)
+		src := "player"
+		if f.hiImg != 0 && f.hiKey == cover.key {
+			cw, _ = imageSize(f.hiImg)
+			src = "big"
+		}
+		f.say(fmt.Sprintf("%d×%d · %.1f ms a frame · cover %d px (%s)", f.winW, f.winH, c.frameMs, cw, src))
 		logf("cinema %dx%d: %.1f ms a frame — %s — %s", f.winW, f.winH, c.frameMs, profLine(), frameStats())
 	case 'S':
 		openSettingsAt("fullscreen")
@@ -1383,6 +1407,9 @@ func (f *FullView) stageConfig(real *Config) *Config {
 	c.LyricsWidth = l.Lyr.W * 0.92 / math.Max(1, float64(workWidth())) * 100
 	lp := c.widget("lyrics")
 	lp.Scale = 1
+	if c.Motion == moPulse || c.Motion == moStretch || c.Motion == moGlow {
+		c.Motion = moStill // the beat moves the finished words in Go (cinemaStage): no redraw per beat
+	}
 	return &c
 }
 
@@ -1401,6 +1428,31 @@ func (f *FullView) cinemaStage(now time.Time, snap MediaSnap, bass float32, line
 		c.bloomOn = 1.3 * cfg.GlowAmount
 	default:
 		c.bloomOn = 0
+	}
+	// the beat's motion, every frame and smooth: Pulse and Stretch scale the drawn words as
+	// they are laid on the screen, Glow turns the bloom up — the words themselves are not redrawn
+	target := 0.0
+	mode := cfg.Motion
+	if snap.Playing && (mode == moPulse || mode == moStretch || mode == moGlow) && cfg.FsFPS > 0 {
+		target = math.Min(1, float64(bass)*1.3) * cfg.MotionAmount
+	}
+	c.mot += (target - c.mot) * math.Min(1, dt*22)
+	if c.mot < 0.002 {
+		c.mot = 0
+	}
+	c.motSx, c.motSy, c.bloomGain = 1, 1, 1
+	switch mode {
+	case moPulse:
+		c.motSx = 1 + 0.09*c.mot
+		c.motSy = c.motSx
+	case moStretch:
+		c.motSx, c.motSy = 1+0.16*c.mot, 1-0.05*c.mot
+	case moGlow:
+		if c.bloomOn > 0 {
+			c.bloomGain = 1 + c.mot*1.4
+		} else {
+			c.bloomOn, c.bloomGain = 0.75*math.Max(0.5, cfg.GlowAmount), c.mot*1.6
+		}
 	}
 	// a new line: keep the old one to fade it out under the new one (not Flow: it shows it itself)
 	if idx := lineAt(lines, snap.Pos+visualLead(style)); idx != c.stageIdx {
@@ -1435,7 +1487,9 @@ func (f *FullView) cinemaStage(now time.Time, snap MediaSnap, bass float32, line
 			cfg, cover = real, realCover
 			unlockCfgUI()
 		}()
+		secProf("")
 		f.lyr.Update(now, snap, bass, uiScale())
+		secProf("s.update")
 		// the next line, ready before it is needed (once, in a frame that had time to spare)
 		if i := c.stageIdx + 1; i > 0 && i < len(lines) && c.warmed != lines[i].Text+fmt.Sprint(style, cfg.FsTextSize) && time.Since(c.frameT0) < 6*time.Millisecond {
 			c.warmed = lines[i].Text + fmt.Sprint(style, cfg.FsTextSize)
@@ -1443,12 +1497,19 @@ func (f *FullView) cinemaStage(now time.Time, snap MediaSnap, bass float32, line
 		}
 	}()
 	w := f.lyr.w
+	if w.canvas != nil && w.frames != c.boxAt {
+		c.boxAt = w.frames
+		call(pGdiFlush)
+		c.box = contentBox(pix(w.canvas), w.canvas.w, w.canvas.h)
+	}
 	if c.bloomOn > 0 && w.canvas != nil && w.frames != c.bloomAt {
 		c.bloomAt = w.frames
 		F := float64(cfg.FsTextSize) * l.U * 1.45
-		c.bloom, c.bloomW, c.bloomH = bloomFrom(pix(w.canvas), w.canvas.w, w.canvas.h, 4, max(2, int(F*0.09/4+0.5)))
+		secProf("")
+		c.bloom, c.bloomW, c.bloomH = bloomFromBox(pix(w.canvas), w.canvas.w, w.canvas.h, 4, max(2, int(F*0.09/4+0.5)), c.box)
+		secProf("s.bloomFrom")
 	}
-	return fmt.Sprint(w.frames, w.alpha, w.visible, w.w, w.h, c.stageOldT < 1, int(c.stageOldT*40), c.bloomOn)
+	return fmt.Sprint(w.frames, w.alpha, w.visible, w.w, w.h, c.stageOldT < 1, int(c.stageOldT*40), c.bloomOn, int(c.mot*200))
 }
 
 // cinemaStageDraw lays the stage's lyrics over the right half, centred, never past its edges:
@@ -1478,9 +1539,36 @@ func (f *FullView) cinemaStageDraw() {
 		dx, dy := int(r.X), int(r.Y)
 		if c.bloomOn > 0 && c.bloom != nil && c.bloomW*4 >= cv.w-4 {
 			col := mixColor(textColorFor(cfg.FsTheme, cfg.FsTextColor), cinTint(), 0.45) | 0xFF000000
-			addBloom(pix(c.buf), c.buf.w, c.buf.h, c.bloom, c.bloomW, c.bloomH, 4, dx, dy, clip, col, c.bloomOn*float64(w.alpha)/255)
+			if k := c.bloomOn * c.bloomGain; k > 0.004 {
+				bc := clip // the glow only reaches a little past the words
+				if c.boxAt == w.frames && c.box[2] > c.box[0] {
+					g := int(float64(cfg.FsTextSize)*l.U*0.6) + 4
+					bc = [4]int{max(bc[0], dx+c.box[0]-g), max(bc[1], dy+c.box[1]-g), min(bc[2], dx+c.box[2]+g), min(bc[3], dy+c.box[3]+g)}
+				}
+				if bc[2] > bc[0] && bc[3] > bc[1] {
+					addBloom(pix(c.buf), c.buf.w, c.buf.h, c.bloom, c.bloomW, c.bloomH, 4, dx, dy, bc, col, k*float64(w.alpha)/255)
+				}
+			}
 		}
-		blend(pix(cv), cv.w, cv.h, dx, dy, w.alpha)
+		wc := clip // the words only (most of the canvas is air)
+		if c.boxAt == w.frames && c.box[2] > c.box[0] {
+			b := c.box
+			if c.motSx != 1 || c.motSy != 1 { // where the box lands, scaled about the canvas centre
+				mx, my := float64(dx)+float64(cv.w)/2, float64(dy)+float64(cv.h)/2
+				sc := func(v, m, k float64) float64 { return m + (v-m)*k }
+				b = [4]int{int(sc(float64(dx+b[0]), mx, c.motSx)) - 2, int(sc(float64(dy+b[1]), my, c.motSy)) - 2,
+					int(sc(float64(dx+b[2]), mx, c.motSx)) + 2, int(sc(float64(dy+b[3]), my, c.motSy)) + 2}
+			} else {
+				b = [4]int{dx + b[0], dy + b[1], dx + b[2], dy + b[3]}
+			}
+			wc = [4]int{max(wc[0], b[0]), max(wc[1], b[1]), min(wc[2], b[2]), min(wc[3], b[3])}
+		}
+		call(pGdiFlush)
+		if c.motSx != 1 || c.motSy != 1 {
+			overBlitScaled(pix(c.buf), c.buf.w, c.buf.h, pix(cv), cv.w, cv.h, dx, dy, c.motSx, c.motSy, wc, int(w.alpha))
+		} else if wc[2] > wc[0] && wc[3] > wc[1] {
+			overBlit(pix(c.buf), c.buf.w, c.buf.h, pix(cv), cv.w, cv.h, dx, dy, wc, int(w.alpha))
+		}
 	}
 	call(pGdiFlush)
 }
@@ -1505,6 +1593,17 @@ func (f *FullView) stageRect() rectF {
 	r := rectF{}
 	if f.lyr.w.canvas != nil && f.lyr.w.visible {
 		r = f.stageRectRaw()
+		if c := &f.cin; c.boxAt == f.lyr.w.frames && c.box[2] > c.box[0] { // only where the words are (and their glow)
+			g := 0.0
+			if c.bloomOn > 0 {
+				g = float64(cfg.FsTextSize) * l.U * 0.6
+			}
+			r = rectF{r.X + float64(c.box[0]) - g, r.Y + float64(c.box[1]) - g, float64(c.box[2]-c.box[0]) + 2*g, float64(c.box[3]-c.box[1]) + 2*g}
+		}
+		if c := &f.cin; c.motSx > 1 || c.motSy > 1 { // the beat's Pulse / Stretch makes it a little bigger
+			gx, gy := r.W*(math.Max(1, c.motSx)-1)/2+2, r.H*(math.Max(1, c.motSy)-1)/2+2
+			r = rectF{r.X - gx, r.Y - gy, r.W + 2*gx, r.H + 2*gy}
+		}
 	}
 	if c := &f.cin; c.stageOld != nil && c.stageOldT < 1 {
 		o := c.stageOldAt
@@ -1700,7 +1799,9 @@ func (f *FullView) cinemaVinyl(now time.Time, snap MediaSnap, bands [nBands]floa
 			cfg, cover = real, realCover
 			unlockCfgUI()
 		}()
+		secProf("")
 		f.vin.Update(now, snap, bands, bass, uiScale())
+		secProf("r.vinUpdate")
 	}()
 	f.armStep(now, snap)
 	return fmt.Sprintf("%d %v %.4f %.3f %d", f.vin.w.frames, f.vin.w.visible, f.cin.armT, f.cin.armLift, cfg.FsArm)
