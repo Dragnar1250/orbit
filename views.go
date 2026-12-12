@@ -876,6 +876,16 @@ func sparkGlow(a float64) *Bitmap {
 /* ---------- 1.19: scratching ---------- */
 
 // scratchHit: is the point (screen pixels) on the record?
+// onDisc: pt (screen pixels) is on the record itself — not the clear space or the song list
+// around it, which are part of the same window.
+func (v *VinylView) onDisc(pt POINT) bool {
+	if v.w.canvas == nil {
+		return false
+	}
+	r := v.w.rect()
+	return math.Hypot(float64(pt.X-r.Left)-v.cx, float64(pt.Y-r.Top)-v.cy) < v.R*0.97
+}
+
 func (v *VinylView) scratchHit(pt POINT) bool {
 	if !cfg.Scratch || v.noSwap || v.w.canvas == nil || v.swapT >= 0 {
 		return false

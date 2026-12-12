@@ -230,7 +230,7 @@ func mouseHook(code, wp, lp uintptr) uintptr {
 			lastClick.t, lastClick.pt, lastClick.name = time.Now(), ev.Pt, name
 			lastClick.id++
 			lastClick.up = false
-			if name == "vinyl" && cfg.ClickPlay {
+			if name == "vinyl" && cfg.ClickPlay && vinyl != nil && vinyl.onDisc(ev.Pt) { // only a click on the record itself
 				// wait a double-click time: a second click means "arrange", not "pause"
 				id := lastClick.id
 				time.AfterFunc(dbl+40*time.Millisecond, func() {

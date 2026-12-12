@@ -801,7 +801,7 @@ func goGlobalMouse(kind, x, y, delta, clicks C.int) {
 		lastClick.t, lastClick.pt, lastClick.name = time.Now(), pt, name
 		lastClick.id++
 		lastClick.up = false
-		if name == "vinyl" && cfg.ClickPlay {
+		if name == "vinyl" && cfg.ClickPlay && vinyl != nil && vinyl.onDisc(pt) { // only a click on the record itself
 			id := lastClick.id
 			dbl := time.Duration(float64(C.os_double_click_time()) * float64(time.Second))
 			time.AfterFunc(dbl+40*time.Millisecond, func() {
