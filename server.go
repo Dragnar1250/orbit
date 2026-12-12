@@ -340,7 +340,7 @@ func (s *SettingsServer) state(w http.ResponseWriter) {
 		pal[i] = map[string]string{"name": p.Name, "a": hexColor(p.A), "b": hexColor(p.B)}
 	}
 	resp := stateResp{Vis: visNames, Palettes: pal, Cards: visCardNames, Motions: motionNames, Cases: caseNames, Config: cb, Fonts: hooks.Fonts(), Now: now, EditMode: hooks.EditMode(), Startup: hooks.StartupEnabled(),
-		Styles: styleNames, Effects: effectNames, Themes: th, Corners: cornerNames, Discs: discNames, DiscCols: discColorNames, Version: appVersion, Widgets: hooks.WidgetInfo(),
+		Styles: styleNames, Effects: effectNames, Themes: th, Corners: cornerNames, Discs: discNames, DiscCols: discColorNames, Version: versionLabel, Widgets: hooks.WidgetInfo(),
 		All: allWidgets, Weather: weatherSnapshot(), Now2: fmtDate(time.Now(), true), Now3: fmtDate(time.Now(), false),
 		Skies:   constellations,
 		Spotify: map[string]any{"connected": spConnected, "control": spControl, "error": spErr, "redirect": spotifyRedirect(s.port)},

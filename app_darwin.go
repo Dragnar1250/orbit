@@ -449,7 +449,7 @@ func trayBalloon(title, text string) { logf("%s: %s", title, text) }
 var macLastPt POINT
 
 func main() {
-	logf("Orbit %s starting (macOS)", appVersion)
+	logf("Orbit %s (%s) starting (macOS)", versionLabel, appVersion)
 	debug.SetGCPercent(60)
 	debug.SetMemoryLimit(160 << 20)
 	if f, err := os.OpenFile(filepath.Join(appDir(), "crash.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644); err == nil {

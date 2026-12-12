@@ -240,7 +240,7 @@ var updater = &updaterState{}
 func (u *updaterState) status() map[string]any {
 	u.Lock()
 	defer u.Unlock()
-	st := map[string]any{"current": appVersion, "checking": u.checking, "downloading": u.downloading, "progress": u.progress,
+	st := map[string]any{"current": versionLabel, "checking": u.checking, "downloading": u.downloading, "progress": u.progress,
 		"error": u.err, "upToDate": u.upToDate, "ready": u.ready != "", "repo": updateRepo}
 	if !u.lastCheck.IsZero() {
 		st["lastCheck"] = u.lastCheck.Unix()

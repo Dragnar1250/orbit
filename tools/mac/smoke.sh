@@ -20,6 +20,7 @@ grep -q "Orbit .* starting" "$DIR/orbit.log" || fail "no start line in orbit.log
 TOK=$(cat "$DIR/settings.key")
 BASE=http://127.0.0.1:47330
 curl -sf "$BASE/api/state?t=$TOK" | head -c 200 >/dev/null || fail "settings API doesn't answer"
+curl -sf "$BASE/api/state?t=$TOK" | grep -q '"version":"Preview ' || fail "settings don't show the Mac preview number"
 echo "settings API answers"
 set_opt() { curl -sf -X POST "$BASE/api/set?t=$TOK" -H 'Content-Type: application/json' -d "{\"key\":\"$1\",\"value\":$2}" >/dev/null || fail "set $1"; }
 act() { curl -sf -X POST "$BASE/api/action?t=$TOK" -H 'Content-Type: application/json' -d "{\"name\":\"$1\",\"value\":$2}" >/dev/null || fail "action $1"; }

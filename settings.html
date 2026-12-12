@@ -1743,7 +1743,7 @@ function render(keepScroll) {
   nav.innerHTML = "";
   const cur = PAGES.find(p => p.id === current) || PAGES[0];
   for (const p of PAGES.filter(p => !p.parent)) nav.append(h("button", { class: p.id === (cur.parent || cur.id) ? "on" : "", "data-page": p.id, title: T(p.title), "aria-label": T(p.title), on: { click: () => go(p.id) } }, iconSpan(p.id), p.title));
-  document.getElementById("ver").textContent = "v" + S.version;
+  document.getElementById("ver").textContent = (/^\d/.test(S.version) ? "v" : "") + S.version; // ("Preview 12" on the Mac)
   const main = document.getElementById("main");
   main.innerHTML = "";
   const s = h("section", { class: "on", id: "page-" + cur.id });
