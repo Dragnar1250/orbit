@@ -163,3 +163,7 @@ func (e *textPathEntry) size(f *Font, s string) (float32, float32) {
 	}
 	return e.w, e.h
 }
+
+// desktopSprites: the desktop lyrics also copy each word from a picture made once (Core Graphics
+// strokes the glow outlines far slower than GDI+; Windows keeps drawing them).
+const desktopSprites = true

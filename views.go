@@ -3997,7 +3997,7 @@ func drawRun(g uintptr, r run, ox, oy float32, F float64, effect int) {
 	// Cinema: a word that just stands there (no turn, size change, sweep, haze or split) is drawn
 	// once into a small picture with its effect, and that picture is copied every frame after —
 	// filling big letters' outlines each frame is the slowest part of the lyrics stage.
-	if lyrBoxH > 0 && r.rot == 0 && !r.rotC && (r.scale == 0 || r.scale == 1) && r.bg == 0 && r.chroma == 0 &&
+	if (lyrBoxH > 0 || desktopSprites) && r.rot == 0 && !r.rotC && (r.scale == 0 || r.scale == 1) && r.bg == 0 && r.chroma == 0 &&
 		!(r.fill > 0 && r.fill < 1) && r.haze <= 0 && lyrHaze <= 0 && cfg.Motion != moGlow {
 		if sp := wordSprite(r.f, r.text, col, effect); sp != nil {
 			x, y := ox+r.x+r.dx-sp.m, oy+r.y+r.dy-sp.m

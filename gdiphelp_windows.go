@@ -39,3 +39,5 @@ func addEllipse(path uintptr, x, y, w, h float32) {
 func gImageSrc(g, img uintptr, x, y, w, h, sx, sy, sw, sh float32) {
 	call(gpDrawImageRectRect, g, img, fl(x), fl(y), fl(w), fl(h), fl(sx), fl(sy), fl(sw), fl(sh), 2, 0, 0, 0)
 }
+
+const desktopSprites = false // (the Mac copies words from pictures on the desktop too)
