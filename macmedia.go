@@ -126,12 +126,13 @@ func lyricFrame(ls []Line, p float64, playing, showNext bool, last *int) (string
 
 // macPlayersScript: one JavaScript-for-Automation run asks both players — one process instead of
 // several, and a player that isn't open is skipped without starting it. One line per player.
-const macPlayersScript = `function run() {
-  var out = [], c = function (s) { return String(s === undefined || s === null ? "" : s).replace(/[\t\r\n]+/g, " "); };
+const macPlayersScript = `function run(argv) {
+  var out = [], on = {}, c = function (s) { return String(s === undefined || s === null ? "" : s).replace(/[\t\r\n]+/g, " "); };
+  String(argv[0] || "").split("|").forEach(function (n) { on[n] = true; }); // only the apps that are open
   [["Spotify", "spotify"], ["Music", "music"]].forEach(function (p) {
+    if (!on[p[0]]) return;
     try {
       var a = Application(p[0]);
-      if (!a.running()) return;
       var st = c(a.playerState());
       if (st === "stopped") { out.push(p[1] + "\tstopped"); return; }
       var t = a.currentTrack, art = "", sh = "", rp = "";
@@ -150,16 +151,19 @@ const macPlayersScript = `function run() {
   var js = "(function(){var v=document.querySelector('video'),m=navigator.mediaSession&&navigator.mediaSession.metadata;" +
     "return [v?(v.paused?'paused':'playing'):'none',m&&m.title?m.title:document.title,m&&m.artist?m.artist:'',v?v.currentTime:'',v?v.duration:''].join('\\u0001')})()";
   var yt = null, isYT = function (u) { return /youtube\.com\/watch|music\.youtube\.com/.test(String(u)); };
+  // Spotify or Music playing wins anyway: then the browsers aren't asked at all
+  var busy = out.some(function (l) { return l.split("\t")[1] === "playing"; });
   ["Google Chrome", "Microsoft Edge", "Brave Browser", "Arc", "Vivaldi", "Safari"].forEach(function (name) {
-    if (yt && yt[1] === "playing") return;
+    if (busy || !on[name] || (yt && yt[1] === "playing")) return;
     try {
       var a = Application(name);
-      if (!a.running()) return;
       a.windows().forEach(function (w) {
-        w.tabs().forEach(function (t) {
+        var urls = [];
+        try { urls = w.tabs.url(); } catch (e) { return; } // every tab's address in one question
+        urls.forEach(function (u, i) {
           if (yt && yt[1] === "playing") return;
-          var u = t.url();
           if (!isYT(u)) return;
+          var t = w.tabs[i];
           var title = name === "Safari" ? t.name() : t.title(), r = null;
           try { r = String(name === "Safari" ? a.doJavaScript(js, { in: t }) : t.execute({ javascript: js })).split("\u0001"); } catch (e) {}
           var line = r && r.length >= 5 && r[0] !== "none" ?
@@ -173,6 +177,26 @@ const macPlayersScript = `function run() {
   if (yt) out.push(yt.join("\t"));
   return out.join("\n");
 }`
+
+// macPlayerIDs: bundle id → the name the script asks for (Spotify and Music first).
+var macPlayerIDs = [][2]string{{"com.spotify.client", "Spotify"}, {"com.apple.Music", "Music"}, {"com.google.Chrome", "Google Chrome"},
+	{"com.microsoft.edgemac", "Microsoft Edge"}, {"com.brave.Browser", "Brave Browser"}, {"company.thebrowser.Browser", "Arc"},
+	{"com.vivaldi.Vivaldi", "Vivaldi"}, {"com.apple.Safari", "Safari"}}
+
+// playersFrom: of the running apps' bundle ids ("|"-separated), the players the script should ask.
+func playersFrom(ids string) []string {
+	on := map[string]bool{}
+	for _, id := range strings.Split(ids, "|") {
+		on[id] = true
+	}
+	var out []string
+	for _, p := range macPlayerIDs {
+		if on[p[0]] {
+			out = append(out, p[1])
+		}
+	}
+	return out
+}
 
 // parseMacPlayers: the script's answer → the player to follow.
 func parseMacPlayers(out string) (macNowPlaying, bool) {

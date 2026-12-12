@@ -86,6 +86,15 @@ func TestDrawCosts(t *testing.T) {
 			x += float32(b.w)
 		}
 	})
+	time1("sprites: 4 words copied 1:1 (nearest, as the lyrics do)", 50, func() {
+		x := float32(0)
+		setInterp(g, 5)
+		for _, b := range sprites {
+			gImage(g, b.bmp, x, 60, float32(b.w), float32(b.h))
+			x += float32(b.w)
+		}
+		setInterp(g, interpBilinear)
+	})
 	time1("sprites: 4 words rotated + scaled + alpha", 50, func() {
 		x := float32(0)
 		for _, b := range sprites {

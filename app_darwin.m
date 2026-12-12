@@ -730,3 +730,14 @@ void os_media_key(int key) {
 		CGEventPost(kCGHIDEventTap, e.CGEvent);
 	}
 }
+
+// os_running_ids: the bundle ids of the running apps, "|"-separated (malloc'd) — so Orbit asks
+// only the music apps and browsers that are open, without starting a process to find out
+char *os_running_ids(void) {
+	@autoreleasepool {
+		NSMutableArray *a = [NSMutableArray array];
+		for (NSRunningApplication *r in NSWorkspace.sharedWorkspace.runningApplications)
+			if (r.bundleIdentifier) [a addObject:r.bundleIdentifier];
+		return strdup([a componentsJoinedByString:@"|"].UTF8String);
+	}
+}

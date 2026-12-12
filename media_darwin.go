@@ -3,7 +3,9 @@
 package main
 
 /*
+#include <stdlib.h>
 void os_media_key(int key);
+char *os_running_ids(void);
 */
 import "C"
 
@@ -14,6 +16,7 @@ import (
 	"os/exec"
 	"strings"
 	"time"
+	"unsafe"
 )
 
 var macApp string // "spotify" / "music": the one last seen playing (the menu's controls go there)
@@ -29,10 +32,10 @@ func osascript(script string) (string, error) {
 	return string(out), err
 }
 
-func jxa(script string) (string, error) {
+func jxa(script string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "/usr/bin/osascript", "-l", "JavaScript", "-e", script).Output()
+	out, err := exec.CommandContext(ctx, "/usr/bin/osascript", append([]string{"-l", "JavaScript", "-e", script}, args...)...).Output()
 	return string(out), err
 }
 
@@ -47,7 +50,10 @@ func macMediaLoop() {
 	var lastKey string
 	warned := false
 	for {
-		out, err := jxa(macPlayersScript)
+		out, err := "", error(nil)
+		if apps := runningPlayers(); len(apps) > 0 { // none open: nothing to ask, no process started
+			out, err = jxa(macPlayersScript, strings.Join(apps, "|"))
+		}
 		if err != nil && !warned {
 			warned = true
 			logf("the music apps didn't answer (allow Orbit in System Settings → Privacy & Security → Automation): %v", err)
@@ -131,4 +137,12 @@ func macControl(cmd string) {
 		return
 	}
 	go osascript(`tell application "` + app + `" to ` + strings.TrimSpace(cmd))
+}
+
+// runningPlayers: the music apps and browsers that are open (by bundle id: the names are
+// translated on a Turkish Mac — Music is "Müzik").
+func runningPlayers() []string {
+	p := C.os_running_ids()
+	defer C.free(unsafe.Pointer(p))
+	return playersFrom(C.GoString(p))
 }

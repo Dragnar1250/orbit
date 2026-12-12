@@ -1,6 +1,9 @@
 package main
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestMacNumber(t *testing.T) {
 	for in, want := range map[string]float64{"12.5": 12.5, "12,5": 12.5, "1.234,5": 1234.5, "1,234.5": 1234.5, "215000": 215000, "3.0E+2": 300, "": 0, "abc": 0, "-5": 0, "NaN": 0} {
@@ -132,5 +135,15 @@ func TestMacYouTube(t *testing.T) {
 	n, _ = parseMacPlayers("spotify\tplaying\tThink\tKaleida\tA\t10\t200000\nyoutube\tplaying\tX - Y\t\t\t1\t2\t\t\t")
 	if n.App != "spotify" {
 		t.Fatalf("playing Spotify first: %+v", n)
+	}
+}
+
+func TestPlayersFrom(t *testing.T) {
+	got := strings.Join(playersFrom("com.apple.finder|com.apple.Safari|com.apple.Music|com.spotify.client"), ",")
+	if got != "Spotify,Music,Safari" { // the order the script asks in, whatever order the Mac lists them
+		t.Fatalf("got %q", got)
+	}
+	if p := playersFrom(""); len(p) != 0 {
+		t.Fatalf("nothing open: %v", p)
 	}
 }

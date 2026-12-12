@@ -29,6 +29,10 @@ struct OPen { CGFloat r, g, b, a, width; int dash; };
 struct OImg { CGImageRef img; OG *og; };
 struct OFont { CTFontRef ct; float size; float ascent, descent, leading; };
 
+// GDI+ modes → Core Graphics: 5 (nearest neighbour, a 1:1 copy of a word's picture) is honoured —
+// it used to become Medium, the costliest filter, for every word of the lyrics every frame
+static CGInterpolationQuality interpOf(int mode) { return mode == 5 ? kCGInterpolationNone : mode >= 7 ? kCGInterpolationHigh : kCGInterpolationMedium; }
+
 static CGColorSpaceRef rgb(void) {
 	static CGColorSpaceRef cs;
 	if (!cs) cs = CGColorSpaceCreateDeviceRGB();
@@ -59,7 +63,7 @@ static void og_apply(OG *g) {
 		CGContextEOClip(g->ctx);
 	}
 	CGContextConcatCTM(g->ctx, g->T);
-	CGContextSetInterpolationQuality(g->ctx, g->interp >= 7 ? kCGInterpolationHigh : kCGInterpolationMedium);
+	CGContextSetInterpolationQuality(g->ctx, interpOf(g->interp));
 	CGContextSetBlendMode(g->ctx, g->copyMode ? kCGBlendModeCopy : kCGBlendModeNormal);
 	CGContextSetShouldAntialias(g->ctx, true);
 	CGContextSetLineJoin(g->ctx, kCGLineJoinRound);
@@ -202,7 +206,7 @@ void og_translate(OG *g, float dx, float dy) { g->T = CGAffineTransformTranslate
 void og_rotate(OG *g, float deg) { CGFloat r = deg * M_PI / 180; g->T = CGAffineTransformRotate(g->T, r); CGContextRotateCTM(g->ctx, r); }
 void og_scale(OG *g, float sx, float sy) { g->T = CGAffineTransformScale(g->T, sx, sy); CGContextScaleCTM(g->ctx, sx, sy); }
 void og_reset(OG *g) { g->T = CGAffineTransformIdentity; og_apply(g); }
-void og_interp(OG *g, int mode) { g->interp = mode; CGContextSetInterpolationQuality(g->ctx, mode >= 7 ? kCGInterpolationHigh : kCGInterpolationMedium); }
+void og_interp(OG *g, int mode) { g->interp = mode; CGContextSetInterpolationQuality(g->ctx, interpOf(mode)); }
 void og_copy_mode(OG *g, int on) { g->copyMode = on; CGContextSetBlendMode(g->ctx, on ? kCGBlendModeCopy : kCGBlendModeNormal); }
 
 static CGPathRef inBase(OG *g, CGPathRef p) { return CGPathCreateCopyByTransformingPath(p, &g->T); }
@@ -547,7 +551,7 @@ void og_draw_image(OG *g, OImg *o, float x, float y, float w, float h, float sx,
 		if (!img) return;
 	}
 	CGContextSaveGState(g->ctx);
-	if (g->interp < 7) { // drawn at about its own size (turned or not): the cheap filter looks the same
+	if (g->interp != 5 && g->interp < 7) { // drawn at about its own size (turned or not): the cheap filter looks the same
 		CGAffineTransform m = CGContextGetCTM(g->ctx);
 		double sx = sqrt(m.a * m.a + m.b * m.b) * w / CGImageGetWidth(img), sy = sqrt(m.c * m.c + m.d * m.d) * h / CGImageGetHeight(img);
 		if (sx > 0.8 && sx < 1.25 && sy > 0.8 && sy < 1.25) CGContextSetInterpolationQuality(g->ctx, kCGInterpolationLow);

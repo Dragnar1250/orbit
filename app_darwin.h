@@ -43,3 +43,4 @@ void os_cgimage_release(void *img);
 double os_tick_hz(void);
 long os_present_bytes(void);
 void os_media_key(int key);
+char *os_running_ids(void);
